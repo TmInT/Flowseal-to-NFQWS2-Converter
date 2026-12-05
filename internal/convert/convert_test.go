@@ -216,6 +216,39 @@ func TestConfigIsShellSafe(t *testing.T) {
 	}
 }
 
+// Конфиги 2.0 разбираются шеллом init-скрипта: каждая строка переменных —
+// один аргумент (без пробелов, $, кавычек и обратных кавычек).
+func TestConfigV2IsShellSafe(t *testing.T) {
+	for _, name := range presetNames2(t) {
+		conf := runPreset2(t, name, "all").Conf
+		for _, key := range []string{"NFQWS_BASE_ARGS", "NFQWS_ARGS", "NFQWS_ARGS_QUIC", "NFQWS_ARGS_UDP", "NFQWS_ARGS_CUSTOM"} {
+			start := strings.Index(conf, key+"=\"")
+			if start < 0 {
+				continue
+			}
+			start += len(key) + len("=\"")
+			end := strings.Index(conf[start:], "\"\n")
+			if end < 0 {
+				t.Fatalf("%s: незакрытая переменная %s", name, key)
+			}
+			val := conf[start : start+end]
+			for _, line := range strings.Split(val, "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				if !strings.HasPrefix(line, "--") {
+					t.Errorf("%s (%s): строка без -- в аргументах: %q", name, key, line)
+					continue
+				}
+				if strings.ContainsAny(line, " \t\"$`\\") {
+					t.Errorf("%s (%s): небезопасная строка: %q", name, key, line)
+				}
+			}
+		}
+	}
+}
+
 // Синтетические профили: пути, которых нет в пресетах Flowseal.
 func TestMapProfileEdgeCases(t *testing.T) {
 	b := newBlobStore("")

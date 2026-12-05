@@ -1,8 +1,9 @@
-﻿// f2n — Flowseal (zapret-discord-youtube) → NFQWS2-keenetic converter.
+// f2n — Flowseal (zapret-discord-youtube) → NFQWS2-keenetic converter.
 //
 // Конвертирует .bat-профиль Flowseal в каноничный nfqws2.conf и умеет
 // устанавливать результат на роутер по SSH (Entware):
-//   бэкап → запись конфига (блобы inline) → слияние списков → restart → status.
+//
+//	бэкап → запись конфига (блобы inline) → слияние списков → restart → status.
 package main
 
 import (
@@ -32,6 +33,8 @@ const usage = `f2n — конвертер профилей Flowseal (zapret-disc
   -iface имя     WAN-интерфейс роутера (по умолчанию eth3)
   -policy имя    имя политики Keenetic (по умолчанию nfqws)
   -gf режим      Game Filter: disabled|tcp|udp|all (по умолчанию disabled)
+  -zapret N      версия Zapret в папке: 1 (winws.exe) | 2 (winws2.exe); по умолчанию определяется по батнику
+  -ytws режим    YouTube WS (Zapret 2.0): disabled|ws-fake|ws-disorder|ws-disorder2 (по умолчанию ws-disorder)
   -strict        считать любое предупреждение ошибкой
   -dry-run       только показать конфиг, ничего не писать
 
@@ -50,6 +53,7 @@ SSH (Entware, порт 22):
 func main() {
 	var pos []string
 	out, iface, policy, gf := "converted", "eth3", "nfqws", "disabled"
+	sourceVer, ytws := "", ""
 	strict, dryRun, sshDeploy, checkOnly := false, false, false, false
 	sshMode := ""
 	sshHost, sshUser, sshPass := "192.168.1.1", "root", ""
@@ -62,6 +66,7 @@ func main() {
 	}
 	valFlags := map[string]*string{
 		"-o": &out, "-iface": &iface, "-policy": &policy, "-gf": &gf,
+		"-zapret": &sourceVer, "-ytws": &ytws,
 		"-ssh-host": &sshHost, "-ssh-user": &sshUser, "-ssh-pass": &sshPass,
 		"-ssh-mode": &sshMode,
 	}
@@ -105,6 +110,19 @@ func main() {
 		fmt.Fprintf(os.Stderr, "f2n: -gf должен быть disabled|tcp|udp|all\n")
 		os.Exit(2)
 	}
+	switch sourceVer {
+	case "", "1", "2":
+	default:
+		fmt.Fprintf(os.Stderr, "f2n: -zapret должен быть 1 или 2\n")
+		os.Exit(2)
+	}
+	switch strings.ToLower(ytws) {
+	case "", "disabled", "ws-fake", "ws-disorder", "ws-disorder2":
+	default:
+		fmt.Fprintf(os.Stderr, "f2n: -ytws должен быть disabled|ws-fake|ws-disorder|ws-disorder2\n")
+		os.Exit(2)
+	}
+	ytws = strings.ToLower(ytws)
 	if p, err := strconv.Atoi(os.Getenv("F2N_SSH_PORT")); err == nil && p > 0 {
 		sshPort = p
 	}
@@ -189,6 +207,8 @@ func main() {
 		Interface:   iface,
 		Policy:      policy,
 		GameFilter:  gf,
+		SourceVer:   sourceVer,
+		YoutubeWS:   ytws,
 		Strict:      strict,
 		DryRun:      dryRun,
 	}
@@ -293,4 +313,3 @@ func promptPass() string {
 	sc.Scan()
 	return strings.TrimSpace(sc.Text())
 }
-

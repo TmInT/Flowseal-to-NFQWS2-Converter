@@ -22,6 +22,7 @@ type TestRequest struct {
 	Iface      string   `json:"iface"`
 	Policy     string   `json:"policy"`
 	GF         string   `json:"gf"`
+	YTWS       string   `json:"ytws"` // YouTube WS (Zapret 2.0); для 1.x игнорируется
 	Strategies []string `json:"strategies"`
 	Baseline   bool     `json:"baseline"`
 	DPI        bool     `json:"dpi"`
@@ -76,6 +77,8 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 	opts := strattest.Options{
 		Convert: convert.Options{
 			FlowsealDir: req.Dir, Interface: req.Iface, Policy: req.Policy, GameFilter: strings.ToLower(req.GF),
+			SourceVer: "", // в папке может быть только одна версия — определяется по батнику
+			YoutubeWS: strings.ToLower(req.YTWS),
 		},
 		Strategies: req.Strategies,
 		Baseline:   req.Baseline,

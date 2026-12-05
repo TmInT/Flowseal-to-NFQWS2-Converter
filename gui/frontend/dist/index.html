@@ -71,7 +71,13 @@ textarea {
   <div class="col">
     <div class="card">
       <div class="section">
-        <b>1 · Zapret (Flowseal) на ПК</b>
+        <div style="display:flex;align-items:center;margin-bottom:8px">
+          <b style="margin:0;flex:1">1 · Zapret (Flowseal) на ПК</b>
+          <select id="zapret" style="flex:none;width:auto" onchange="updateVersionUI();saveSettings()" title="Версия zapret-discord-youtube в папке: определяет формат стратегий. Определяется автоматически при выборе стратегии">
+            <option value="1">Zapret 1.x (winws.exe)</option>
+            <option value="2">Zapret 2.0 (winws2.exe)</option>
+          </select>
+        </div>
         <div class="row">
           <label>Папка</label>
           <input type="text" id="dir" placeholder="например: C:\zapret-discord-youtube-1.10.4" onchange="refreshBats()">
@@ -79,7 +85,7 @@ textarea {
         </div>
         <div class="row">
           <label>Стратегия</label>
-          <select id="bat" title="Файл .bat из папки zapret. Список появится после указания папки"></select>
+          <select id="bat" title="Файл .bat из папки zapret. Список появится после указания папки" onchange="onBatChange()"></select>
         </div>
         <div class="row">
           <label>Интерфейс</label><input type="text" id="iface" value="eth3">
@@ -89,6 +95,15 @@ textarea {
             <option value="all">все порты</option>
             <option value="tcp">только TCP</option>
             <option value="udp">только UDP</option>
+          </select>
+        </div>
+        <div class="row" id="ytwsrow" style="display:none">
+          <label>YouTube WS</label>
+          <select id="ytws" title="Профиль wssize для googlevideo из Flowseal 2.0 (service.bat → YouTube WS). Помогает при подвисании загрузки видео, снижает скорость на канале">
+            <option value="ws-disorder">включён: disorder (как в Flowseal)</option>
+            <option value="ws-disorder2">включён: disorder 2</option>
+            <option value="ws-fake">включён: fake</option>
+            <option value="disabled">выключен</option>
           </select>
         </div>
         <div class="row">
@@ -135,8 +150,9 @@ textarea {
           <button onclick="pickFolder('kitdir')">Обзор…</button>
         </div>
         <div class="row">
-          <button class="primary" id="deployFolderBtn" onclick="doDeployFromFolder()" title="Установить nfqws2.conf и списки из выбранной папки (предыдущая конвертация «Сохранить локально…»)">Установить из папки</button>
+          <button class="primary" id="deployFolderBtn" onclick="doDeployFromFolder()" title="Установить nfqws2.conf и списки из выбранной папки (предыдущая конвертация «Сохранить локально…»). Подходит и для конвертаций Zapret 1.x, и для Zapret 2.0 — версия источника видна в журнале">Установить из папки</button>
         </div>
+        <div class="note" style="margin-top:4px">Формат конфига одинаков для конвертаций Zapret 1.x и 2.0 — раздел подходит для обеих версий.</div>
       </div>
 
       <div class="section">
@@ -209,7 +225,8 @@ function badges(res) {
 }
 function opts() {
   return { dir: $("dir").value.trim(), bat: $("bat").value, iface: $("iface").value.trim(),
-           policy: $("policy").value.trim(), gf: $("gf").value, strict: $("strict").checked };
+           policy: $("policy").value.trim(), gf: $("gf").value,
+           zapret: $("zapret").value, ytws: $("ytws").value, strict: $("strict").checked };
 }
 function router() {
   return { host: $("host").value.trim(), port: parseInt($("port").value) || 222,
@@ -218,7 +235,8 @@ function router() {
 function saveSettings() {
   const s = { iface: $("iface").value, gf: $("gf").value,
               policy: $("policy").value, host: $("host").value, port: $("port").value,
-              user: $("user").value, updlists: $("updlists").checked };
+              user: $("user").value, updlists: $("updlists").checked,
+              zapret: $("zapret").value, ytws: $("ytws").value };
   window.go.main.App.SaveSettings(JSON.stringify(s));
 }
 async function loadSettings() {
@@ -227,9 +245,30 @@ async function loadSettings() {
     if (raw) settings = JSON.parse(raw);
   } catch (e) {}
   const map = { iface: "iface", gf: "gf", policy: "policy",
-                host: "host", port: "port", user: "user" };
+                host: "host", port: "port", user: "user",
+                zapret: "zapret", ytws: "ytws" };
   Object.keys(map).forEach(k => { if (settings[k] !== undefined) $(map[k]).value = settings[k]; });
   if (settings.updlists !== undefined) $("updlists").checked = settings.updlists;
+  updateVersionUI();
+}
+// при смене версии Zapret: строка YouTube WS нужна только для 2.0
+function updateVersionUI() {
+  $("ytwsrow").style.display = $("zapret").value === "2" ? "flex" : "none";
+}
+// при выборе стратегии определяем версию по самому файлу
+async function onBatChange() {
+  saveSettings();
+  const dir = $("dir").value.trim(), bat = $("bat").value;
+  if (!dir || !bat) { updateVersionUI(); return; }
+  try {
+    const v = await window.go.main.App.DetectBatVersion(dir, bat);
+    if (v === 1 || v === 2) {
+      const was = $("zapret").value;
+      $("zapret").value = String(v);
+      updateVersionUI();
+      if (was !== $("zapret").value) status("Версия Zapret определена по стратегии: " + (v === 2 ? "2.0 (winws2.exe)" : "1.x (winws.exe)"), "ok");
+    }
+  } catch (e) {}
 }
 async function refreshBats() {
   const dir = $("dir").value.trim();
@@ -243,6 +282,7 @@ async function refreshBats() {
     bats.forEach(b => { const o = document.createElement("option"); o.textContent = b; o.value = b; sel.appendChild(o); });
     if (cur && bats.includes(cur)) sel.value = cur;
     status("Пресетов найдено: " + bats.length);
+    onBatChange();
     refreshStratList();
   } catch (e) { batPlaceholder("например: general (ALT11).bat"); status("Папка недоступна: " + e, "warn"); }
 }
@@ -396,6 +436,7 @@ async function doTest() {
   try {
     testReport = await window.go.main.App.TestStrategies(router(), {
       dir, iface: $("iface").value.trim(), policy: $("policy").value.trim(), gf: $("gf").value,
+      ytws: $("ytws").value,
       strategies: strat, baseline: $("baseline").checked, dpi: $("dpicheck").checked, rounds });
     renderTestResults();
   } catch (e) { status("Ошибка теста: " + e, "err"); log("ОШИБКА: " + e); }

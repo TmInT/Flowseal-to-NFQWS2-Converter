@@ -19,6 +19,8 @@ type Options struct {
 	Interface   string
 	Policy      string
 	GameFilter  string // disabled|tcp|udp|all
+	SourceVer   string // версия Zapret в папке: "1" (winws.exe) | "2" (winws2.exe); "" — определить по батнику
+	YoutubeWS   string // только для Zapret 2.0: disabled|ws-fake|ws-disorder|ws-disorder2 ("" = ws-disorder)
 	Strict      bool
 	DryRun      bool
 }
@@ -29,12 +31,14 @@ type Result struct {
 	SlotTable []string
 	Warnings  []string
 	Infos     []string
+	SourceVer int    // 1 или 2 — определённая версия Zapret
+	Source    string // подпись источника для REPORT.md
 }
 
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v1.2.0"
+var toolVersion = "F2N v2.0.0"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }
@@ -48,9 +52,30 @@ type slotProf struct {
 // Run performs the whole conversion.
 func Run(opts Options) (*Result, error) {
 	res := &Result{}
-	rl := defaultRouterLists()
+	ver, err := flowseal.DetectVersion(opts.BatFile)
+	if err != nil {
+		return nil, err
+	}
+	switch opts.SourceVer {
+	case "":
+	case "1", "2":
+		if want := int(opts.SourceVer[0] - '0'); want != ver {
+			return nil, fmt.Errorf("выбрана версия Zapret %s, но стратегия %s принадлежит Zapret %d"+
+				" (запускает winws%d.exe) — переключите версию Zapret в интерфейсе",
+				opts.SourceVer, filepath.Base(opts.BatFile), ver, ver)
+		}
+	default:
+		return nil, fmt.Errorf("неверная версия Zapret: %q (допустимы 1 и 2)", opts.SourceVer)
+	}
+	res.SourceVer = ver
+	if ver == 2 {
+		return runV2(opts, res)
+	}
+	return runV1(opts, res)
+}
 
-	gameTCP, gameUDP := "", ""
+// gamePortsOf — диапазоны Game Filter для подстановки в %GameFilterTCP/UDP%.
+func gamePortsOf(opts Options) (gameTCP, gameUDP string) {
 	switch opts.GameFilter {
 	case "tcp", "all":
 		gameTCP = "1024-65535"
@@ -59,9 +84,18 @@ func Run(opts Options) (*Result, error) {
 	case "udp", "all":
 		gameUDP = "1024-65535"
 	}
+	return gameTCP, gameUDP
+}
+
+// runV1 — конвертация стратегий Flowseal 1.x (winws.exe, синтаксис zapret1).
+func runV1(opts Options, res *Result) (*Result, error) {
+	rl := defaultRouterLists()
+
+	gameTCP, gameUDP := gamePortsOf(opts)
 	if opts.GameFilter != "disabled" {
 		res.Infos = append(res.Infos, "Game Filter включён ("+opts.GameFilter+") — порты 1024-65535 добавлены в очереди и стратегии")
 	}
+	res.Source = "zapret1 (winws.exe)"
 
 	parsed, err := flowseal.ParseBat(opts.BatFile, gameTCP, gameUDP)
 	if err != nil {
@@ -299,9 +333,10 @@ func Run(opts Options) (*Result, error) {
 	emitSlot("NFQWS_ARGS_QUIC", quicMain)
 	emitSlot("NFQWS_ARGS_UDP", udpMain)
 
-	conf.WriteString("# Режимы работы со списками доменов (workflow NFQWS2 — не изменять)\n")
+	conf.WriteString("# Режимы работы со списками доменов (workflow NFQWS2 — не изменять).\n")
+	conf.WriteString("# Все режимы учитывают exclude.list и ipset_exclude.list (как в стоке nfqws2-keenetic)\n")
 	conf.WriteString("MODE_LIST=\"--hostlist=/opt/etc/nfqws2/lists/user.list\"\n\n")
-	conf.WriteString("MODE_ALL=\"--hostlist-exclude=/opt/etc/nfqws2/lists/exclude.list\"\n\n")
+	conf.WriteString("MODE_ALL=\"--hostlist-exclude=/opt/etc/nfqws2/lists/exclude.list --ipset-exclude=/opt/etc/nfqws2/lists/ipset_exclude.list\"\n\n")
 	conf.WriteString("MODE_AUTO=\"$MODE_LIST --hostlist-auto=/opt/etc/nfqws2/lists/auto.list --hostlist-auto-debug=/opt/var/log/nfqws2.log $MODE_ALL\"\n\n")
 	conf.WriteString("NFQWS_EXTRA_ARGS=\"$MODE_AUTO\"\n")
 
@@ -470,13 +505,17 @@ func WriteOutputs(opts Options, res *Result) ([]string, error) {
 func buildReport(opts Options, res *Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Отчёт конвертации %s → nfqws2\n\n", filepath.Base(opts.BatFile))
-	fmt.Fprintf(&b, "Инструмент: %s · Источник: `%s` · GameFilter: %s · Интерфейс: %s\n\n", toolVersion, opts.BatFile, opts.GameFilter, opts.Interface)
+	fmt.Fprintf(&b, "Инструмент: %s · Источник: `%s` · Версия Zapret: %s · GameFilter: %s · Интерфейс: %s\n\n",
+		toolVersion, opts.BatFile, res.Source, opts.GameFilter, opts.Interface)
+	if res.SourceVer == 2 && opts.YoutubeWS != "disabled" {
+		fmt.Fprintf(&b, "Режим YouTube WS: %s (профиль GooglevideoWS: wssize + действие режима; требует --ipcache-hostname)\n\n", ytwsLabel(opts.YoutubeWS))
+	}
 
 	b.WriteString("## Профили\n\n| # | Профиль | Слот |\n|---|---|---|\n")
 	for _, l := range res.SlotTable {
 		b.WriteString(l + "\n")
 	}
-	b.WriteString("\nСлоты: `NFQWS_ARGS` — главный TCP-профиль, наследует списки MODE_AUTO (user.list + auto.list + exclude.list); " +
+	b.WriteString("\nСлоты: `NFQWS_ARGS` — главный TCP-профиль, наследует списки MODE_AUTO (user.list + auto.list + exclude.list + ipset_exclude.list); " +
 		"`NFQWS_ARGS_QUIC` — главный QUIC-профиль (аналогично); `NFQWS_ARGS_UDP` — спец-UDP (без списков MODE); " +
 		"`NFQWS_ARGS_CUSTOM` — спец-профили (инлайн-домены); `ipset-folded-*` — свернут в `NFQWS_ARGS_IPSET`; " +
 		"`dropped` — пропущен (Game Filter выключен).\n\n")

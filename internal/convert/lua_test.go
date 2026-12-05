@@ -56,7 +56,7 @@ func newLuaVM(t *testing.T) *luaVM {
 	L := v.L
 	t.Cleanup(L.Close)
 	L.SetGlobal("b_debug", lua.LFalse)
-	L.SetGlobal("NFQWS2_COMPAT_VER", lua.LNumber(6)) // версия C-интерфейса zapret2 v1.0.7
+	L.SetGlobal("NFQWS2_COMPAT_VER", lua.LNumber(6)) // C-интерфейс zapret2: v1.0.7 и v1.0.8 требуют 6
 	for _, c := range strings.Fields(luaVerdicts) {
 		k, val, _ := strings.Cut(c, "=")
 		n, _ := strconv.Atoi(val)
@@ -71,9 +71,11 @@ func newLuaVM(t *testing.T) *luaVM {
 	for _, n := range []string{"bitnot", "bitand", "bitor", "bitxor", "getpid", "gettid", "clock_gettime"} {
 		L.SetGlobal(n, one)
 	}
-	for _, n := range []string{"instance_cutoff", "DLOG"} {
+	for _, n := range []string{"instance_cutoff", "instance_cutoff_shim", "execution_plan_cancel", "DLOG"} {
 		L.SetGlobal(n, noop)
 	}
+	// --ipcache-hostname=1 (нужен wssize-профилю Flowseal 2.0)
+	L.SetGlobal("b_ipcache_hostname", lua.LTrue)
 	for _, n := range []string{"brandom_az", "brandom_az09"} {
 		L.SetGlobal(n, L.NewFunction(func(L *lua.LState) int {
 			L.Push(lua.LString(strings.Repeat("a", L.CheckInt(1))))
@@ -235,7 +237,8 @@ func (v *luaVM) loadLib(name string) {
 }
 
 var (
-	reBlobLine = regexp.MustCompile(`(?m)^\s*--blob=([a-z0-9_]+):0x([0-9a-fA-F]+)\s*$`)
+	// имена блобов в zapret2 регистрозависимы (ACTIVE_DISCORD, quic_google2, …)
+	reBlobLine = regexp.MustCompile(`(?m)^\s*--blob=([A-Za-z0-9_]+):0x([0-9a-fA-F]+)\s*$`)
 	reInitLine = regexp.MustCompile(`(?m)^\s*--lua-init=([^@\s"][^\s"]*)\s*"?$`)
 	reDesync   = regexp.MustCompile(`--lua-desync=([^\s"]+)`)
 )

@@ -1,4 +1,4 @@
-﻿// GUI-приложение f2n: обёртка над конвертером и SSH-управлением nfqws2.
+// GUI-приложение f2n: обёртка над конвертером и SSH-управлением nfqws2.
 package main
 
 import (
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"f2n/internal/convert"
+	"f2n/internal/flowseal"
 	"f2n/internal/sshctl"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -33,12 +34,14 @@ type ConvertResult struct {
 }
 
 type ConvertOpts struct {
-	Dir     string `json:"dir"`
-	Bat     string `json:"bat"`
-	Iface   string `json:"iface"`
-	Policy  string `json:"policy"`
-	GF      string `json:"gf"`
-	Strict  bool   `json:"strict"`
+	Dir    string `json:"dir"`
+	Bat    string `json:"bat"`
+	Iface  string `json:"iface"`
+	Policy string `json:"policy"`
+	GF     string `json:"gf"`
+	Zapret string `json:"zapret"` // "1" | "2" | "" (определить по батнику)
+	YTWS   string `json:"ytws"`   // YouTube WS для Zapret 2.0: disabled|ws-fake|ws-disorder|ws-disorder2
+	Strict bool   `json:"strict"`
 }
 
 func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
@@ -56,6 +59,8 @@ func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
 		Interface:   o.Iface,
 		Policy:      o.Policy,
 		GameFilter:  strings.ToLower(o.GF),
+		SourceVer:   o.Zapret,
+		YoutubeWS:   strings.ToLower(o.YTWS),
 		Strict:      o.Strict,
 	}
 }
@@ -85,6 +90,16 @@ func (a *App) ListBats(dir string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// DetectBatVersion определяет версию Zapret у .bat-профиля: 2 (winws2.exe) или 1 (winws.exe).
+// Вызывается фронтендом при выборе стратегии, чтобы переключить селектор версии.
+func (a *App) DetectBatVersion(dir, bat string) (int, error) {
+	p := bat
+	if _, err := os.Stat(p); err != nil {
+		p = filepath.Join(dir, bat)
+	}
+	return flowseal.DetectVersion(p)
 }
 
 // PickFolder открывает системный диалог выбора папки.
@@ -192,16 +207,22 @@ func (a *App) DeploySSH(o ConvertOpts, r Router, updateLists bool) ([]string, er
 	}
 	c := a.sshClient(r)
 	adds, _ := convert.ListAdditions(o.Dir)
-	return a.deployKit(c, res.Conf, adds, updateLists)
+	return a.deployKit(c, res.Conf, adds, updateLists, res.Source)
 }
 
 // DeployFromFolder устанавливает на роутер ранее сохранённую конвертацию
 // (папка с nfqws2.conf и, при наличии, lists/*.add) — без повторной конвертации.
+// Формат конфига одинаков для конвертаций Zapret 1.x и 2.0; версия источника
+// берётся из заголовка и попадает в журнал операций.
 func (a *App) DeployFromFolder(r Router, folder string, updateLists bool) ([]string, error) {
 	confPath := filepath.Join(folder, "nfqws2.conf")
 	conf, err := os.ReadFile(confPath)
 	if err != nil {
 		return nil, fmt.Errorf("в папке нет nfqws2.conf: %w", err)
+	}
+	src := "zapret1 (winws.exe)"
+	if i := strings.IndexRune(string(conf), '\n'); strings.Contains(string(conf[:max(0, i)]), "(zapret2)") {
+		src = "zapret2 (winws2.exe)"
 	}
 	adds := map[string][]string{}
 	if entries, err := os.ReadDir(filepath.Join(folder, "lists")); err == nil {
@@ -224,7 +245,7 @@ func (a *App) DeployFromFolder(r Router, folder string, updateLists bool) ([]str
 		}
 	}
 	c := a.sshClient(r)
-	return a.deployKit(c, string(conf), adds, updateLists)
+	return a.deployKit(c, string(conf), adds, updateLists, src)
 }
 
 // emitProgress отправляет прогресс деплоя в фронтенд (Wails-событие).
@@ -238,10 +259,11 @@ func (a *App) emitProgress(step, total int, msg string) {
 }
 
 // deployKit: бэкап → конфиг → списки (дополнение с бэкапами) → restart → статус.
-func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string, updateLists bool) ([]string, error) {
-	// Точный план шагов: бэкап, конфиг, списки (4 шт. либо «не изменялись»),
+// src — подпись источника конфига для журнала (версия Zapret).
+func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string, updateLists bool, src string) ([]string, error) {
+	// Точный план шагов: источник, бэкап, конфиг, списки (4 шт. либо «не изменялись»),
 	// restart, статус, iptables, готово.
-	total := 6
+	total := 7
 	if updateLists {
 		total += 4
 	} else {
@@ -263,6 +285,7 @@ func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string,
 	stamp := time.Now().Format("20060102-150405")
 	bak := "/opt/etc/nfqws2/nfqws2.conf.bak-f2n-" + stamp
 	curConf, rerr := c.ReadFile("/opt/etc/nfqws2/nfqws2.conf")
+	logf("Источник конфигурации: конвертация " + src)
 	if _, err := c.Run("cp /opt/etc/nfqws2/nfqws2.conf " + bak); err != nil {
 		return nil, fmt.Errorf("бэкап: %w", err)
 	}
@@ -402,4 +425,3 @@ func firstLine(s string) string {
 	}
 	return s
 }
-

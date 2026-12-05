@@ -46,13 +46,36 @@
 ## Использование
 
 ```
-f2n <папка-flowseal> <профиль.bat> [-o каталог] [-iface eth3] [-gf disabled|tcp|udp|all] [-strict] [-dry-run]
+f2n <папка-flowseal> <профиль.bat> [-o каталог] [-iface eth3] [-gf disabled|tcp|udp|all] [-zapret 1|2] [-ytws режим] [-strict] [-dry-run]
 ```
 
 - `-gf disabled` (по умолчанию) — игровые профили пропускаются, порты 1024-65535
   не добавляются в очереди (меньше нагрузки на роутер).
+- `-zapret 1|2` — версия Zapret в папке: 1 = winws.exe (zapret-discord-youtube 1.x),
+  2 = winws2.exe (2.0). По умолчанию определяется по самому батнику; явное указание
+  проверяется и при несовпадении даёт ошибку с подсказкой.
+- `-ytws disabled|ws-fake|ws-disorder|ws-disorder2` — режим «YouTube WS» (только
+  Zapret 2.0; по умолчанию `ws-disorder`, как в service.bat Flowseal): профиль
+  GooglevideoWS с wssize для загрузки видео — чинит подвисания ценой части скорости.
 - `-dry-run` — показать конфиг в stdout, ничего не писать.
 - `-strict` — любое предупреждение = ошибка.
+
+## Две версии Zapret (1.x и 2.0)
+
+С версии 2.0 Flowseal перешёл на ядро zapret2 (winws2.exe): стратегии написаны
+в нативном синтаксисе nfqws2 (`--lua-desync`, `--payload`, `--template/--import`,
+именованные блобы `lua/blobs.lua`). В GUI (раздел 1) и CLI (`-zapret`) выбирается
+версия источника; при выборе стратегии она определяется автоматически и проверяется
+при конвертации.
+
+- **Zapret 1.x** — полный перевод winws → nfqws2 (см. «Что переводится»).
+- **Zapret 2.0** — перенос как есть (pass-through): цепочки инстансов сохраняют
+  порядок (`--payload`/`--in-range`/`--out-range` — позиционные), шаблоны
+  `--template/--import` разворачиваются при конвертации, блобы инлайнятся hex'ом
+  (blobs.lua на роутере не нужен), lua-файлы Flowseal (`wssize-*.lua`,
+  `quic-upgrade.lua`) встраиваются hex-строками, `--wf-*` (WinDivert) вычищаются.
+  Режим YouTube WS (по умолчанию включён, как у Flowseal) — в GUI и `-ytws`.
+  Все 24 пресета 2.0 конвертируются без предупреждений (`TestAllPresetsV2WithoutLoss`).
 
 ## Что переводится
 
@@ -93,6 +116,7 @@ go build -o f2n.exe .
 go test ./...
 ```
 
-Тестовые фикстуры: `testdata/flowseal/` (пресеты и списки из репозитория Flowseal),
+Тестовые фикстуры: `testdata/flowseal/` (пресеты 1.10.4 из репозитория Flowseal),
+`testdata/flowseal2/` (пресеты 2.0.0: стратегии, блобы, списки, lua),
 `testdata/zapret2-lua/` (Lua-библиотеки zapret2 версии роутера — на них сгенерированные
 инстансы прогоняются в настоящей Lua VM).
