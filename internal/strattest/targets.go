@@ -20,11 +20,13 @@ type Target struct {
 	PingOnly bool   `json:"pingOnly"`
 }
 
-// defaultTargetLines — набор из utils/targets.txt Flowseal.
+// defaultTargetLines — набор из utils/targets.txt Flowseal (дополнен проверкой
+// реального контента Discord: аватары/эмодзи — CDN, рамки/встраиваемые картинки — медиа-прокси).
 var defaultTargetLines = []struct{ name, value string }{
 	{"Discord Main", "https://discord.com"},
 	{"Discord Gateway", "https://gateway.discord.gg"},
-	{"Discord CDN", "https://cdn.discordapp.com"},
+	{"Discord CDN", "https://cdn.discordapp.com/embed/avatars/0.png"},
+	{"Discord Media", "https://media.discordapp.net"},
 	{"Discord Updates", "https://updates.discord.com"},
 	{"YouTube Web", "https://www.youtube.com"},
 	{"YouTube Short", "https://youtu.be"},
@@ -38,6 +40,15 @@ var defaultTargetLines = []struct{ name, value string }{
 	{"Cloudflare DNS 1.0.0.1", "PING:1.0.0.1"},
 	{"Google DNS 8.8.8.8", "PING:8.8.8.8"},
 	{"Google DNS 8.8.4.4", "PING:8.8.4.4"},
+}
+
+// discordContentTargets — проверка контента Discord: доступность корня домена
+// (как в targets.txt Flowseal) ничего не говорит о загрузке аватаров/эмодзи/рамок,
+// поэтому CDN проверяется реальным файлом (дефолтный аватар — стабильный 200),
+// а media-прокси рамок/встраиваемых картинок — отдельной целью.
+var discordContentTargets = []struct{ name, value string }{
+	{"Discord CDN", "https://cdn.discordapp.com/embed/avatars/0.png"},
+	{"Discord Media", "https://media.discordapp.net"},
 }
 
 // DefaultTargets — то, чем пользуется test zapret.ps1, когда нет targets.txt.
@@ -75,23 +86,50 @@ func NewTarget(name, value string) (Target, bool) {
 var reTargetLine = regexp.MustCompile(`^\s*(\w+)\s*=\s*"(.+)"\s*$`)
 
 // LoadTargets берёт utils/targets.txt из папки Flowseal, иначе — набор по умолчанию.
+// В любом случае гарантирует цели контента Discord (см. discordContentTargets):
+// одноимённая цель из файла обновляется до проверяемого URL, отсутствующая — добавляется.
 func LoadTargets(flowsealDir string) []Target {
+	out := DefaultTargets
 	if flowsealDir != "" {
 		if data, err := os.ReadFile(filepath.Join(flowsealDir, "utils", "targets.txt")); err == nil {
-			var out []Target
+			var fromFile []Target
 			for _, ln := range strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n") {
 				if m := reTargetLine.FindStringSubmatch(ln); m != nil {
 					if t, ok := NewTarget(m[1], m[2]); ok {
-						out = append(out, t)
+						fromFile = append(fromFile, t)
 					}
 				}
 			}
-			if len(out) > 0 {
-				return out
+			if len(fromFile) > 0 {
+				out = fromFile
 			}
 		}
 	}
-	return DefaultTargets
+	return ensureDiscordContent(out)
+}
+
+// ensureDiscordContent дописывает/обновляет цели контента Discord по хосту.
+func ensureDiscordContent(ts []Target) []Target {
+	for _, d := range discordContentTargets {
+		t, ok := NewTarget(d.name, d.value)
+		if !ok {
+			continue
+		}
+		replaced := false
+		for i, e := range ts {
+			if !e.PingOnly && strings.EqualFold(e.Host, t.Host) {
+				if !strings.EqualFold(e.URL, t.URL) {
+					ts[i] = t // корень домена → проверка реального файла
+				}
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			ts = append(ts, t)
+		}
+	}
+	return ts
 }
 
 // DPIHost — цель набора dpi-checkers (hyperion-cs, Apache-2.0).
