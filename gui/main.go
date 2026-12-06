@@ -17,9 +17,9 @@ func main() {
 
 	err := wails.Run(&options.App{
 		Title:     "F2N — Flowseal → NFQWS2 (Keenetic)",
-		Width:     1020,
+		Width:     1320,
 		Height:    780,
-		MinWidth:  860,
+		MinWidth:  1024,
 		MinHeight: 640,
 		AssetServer: &assetserver.Options{
 			Assets: assets,

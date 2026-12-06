@@ -64,6 +64,13 @@ textarea {
 .st.OK { color: var(--ok); } .st.ERROR, .st.SSL { color: var(--err); } .st.BLOCKED { color: var(--warn); }
 .dim { color: var(--dim); }
 .sc { font-weight: 600; font-size: 13px; white-space: nowrap; }
+/* диалог обновления */
+#updwrap { position: fixed; inset: 0; background: rgba(10,12,16,.6); z-index: 60;
+  display: none; align-items: center; justify-content: center; }
+.updc { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px 18px; width: 380px; max-width: 92vw; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
+.updc b { color: var(--accent); font-size: 14px; }
+.updc .row { margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -212,6 +219,19 @@ textarea {
   </div>
 </div>
 
+<div id="updwrap">
+  <div class="updc">
+    <b>Доступна новая версия <span id="updver"></span></b>
+    <div class="note" id="updcur" style="margin-top:6px"></div>
+    <div class="note" id="updmsg" style="margin-top:8px;min-height:16px"></div>
+    <div class="row" id="updbtns">
+      <button class="primary" id="updbtn" onclick="doUpdate()" title="Скачать новую версию, заменить файлы и перезапустить приложение автоматически (прежняя версия сохранится как f2n-gui.exe.old)">Обновить</button>
+      <button onclick="updManual()" title="Открыть страницу релизов на GitHub — скачайте файлы вручную">Обновить самому</button>
+      <button onclick="updHide()">Позже</button>
+    </div>
+  </div>
+</div>
+
 <script>
 let settings = {};
 
@@ -341,8 +361,9 @@ function setProgress(step, total, msg) {
 window.addEventListener("DOMContentLoaded", () => {
   try { window.runtime.EventsOn("deploy:progress", d => { setProgress(d.step, d.total, d.msg); log(d.msg); }); } catch (e) {}
   try { window.runtime.EventsOn("test:progress", d => { setProgress(d.step, d.total, d.msg); log(d.msg); }); } catch (e) {}
+  try { window.runtime.EventsOn("update:progress", d => { const m = $("updmsg"); if (m) m.textContent = d.msg; }); } catch (e) {}
   try { window.go.main.App.Version().then(v => { if (v) $("appver").textContent = v + " · "; }); } catch (e) {}
-  loadSettings().then(() => { refreshBats(); checkPending(); });
+  loadSettings().then(() => { refreshBats(); checkPending(); checkUpdate(); });
 });
 async function doDeploy() {
   if (!confirm("Установить конфиг на роутер? Предыдущий будет сохранён как .bak-f2n-*")) return;
@@ -500,8 +521,8 @@ function renderTestResults() {
   const best = (r.results || []).find(s => s.best);
   $("testres").innerHTML =
     "<div class='note' style='margin:0 0 6px'>Итог = 70% цели (HTTP, TLS 1.2, TLS 1.3) + 30% DPI checkers; строка — подробности." +
-    (r.baseline ? " «Разблок.» — целей, открывшихся там, где без обхода было заблокировано; «Сломано» — наоборот." : "") + "</div>" +
-    "<table class='res'><tr><th>#</th><th>Стратегия</th><th>Итог</th><th>Цели</th><th>Ping</th><th>Разблок.</th><th>Сломано</th><th>DPI</th>" +
+    (r.baseline ? " «Разбл.» — целей, открывшихся там, где без обхода было заблокировано; «Слом.» — наоборот." : "") + "</div>" +
+    "<table class='res'><tr><th>#</th><th>Стратегия</th><th>Итог</th><th>Цели</th><th>Ping</th><th title='Открылось там, где без обхода было заблокировано'>Разбл.</th><th title='Перестало открываться с этой стратегией'>Слом.</th><th>DPI</th>" +
     (r.withQuic ? "<th>QUIC</th>" : "") + "<th></th></tr>" +
     (r.baseline ? baseRow(r.baseline, r.withQuic) : "") + rows + "</table>" +
     (r.fatal ? "<div class='note' style='color:var(--err);margin-top:6px'>" + esc(r.fatal) + "</div>" : "") +
@@ -547,6 +568,41 @@ async function doTestRestore() {
   try { const out = await window.go.main.App.TestRestore(router()); status(out, "ok"); log(out); await checkPending(); }
   catch (e) { status("Ошибка восстановления: " + e, "err"); log("ОШИБКА: " + e); }
 }
+
+// ---- проверка обновлений ----
+let updInfo = null;
+// при старте: сравнить версию с последним релизом GitHub; тихо, если сети нет
+async function checkUpdate() {
+  try {
+    const u = await window.go.main.App.CheckUpdate();
+    if (u && u.available) { updInfo = u; showUpdateDialog(u); }
+  } catch (e) {}
+}
+function showUpdateDialog(u) {
+  $("updver").textContent = "v" + u.latest;
+  $("updcur").textContent = "Установлена: v" + u.current + " — можно обновить автоматически или скачать вручную.";
+  $("updmsg").textContent = "";
+  $("updbtn").disabled = false;
+  $("updwrap").style.display = "flex";
+}
+async function doUpdate() {
+  if (!updInfo) return;
+  $("updbtn").disabled = true;
+  $("updmsg").textContent = "Подготовка…";
+  try {
+    await window.go.main.App.DoUpdate(); // успех: приложение перезапустится само
+    $("updmsg").textContent = "Перезапуск…";
+  } catch (e) {
+    $("updmsg").textContent = "Ошибка обновления: " + e;
+    $("updbtn").disabled = false;
+  }
+}
+function updManual() {
+  const url = (updInfo && updInfo.url) || "https://github.com/TmInT/Flowseal-to-NFQWS2-Converter/releases/latest";
+  try { window.runtime.BrowserOpenURL(url); } catch (e) {}
+}
+function updHide() { $("updwrap").style.display = "none"; }
+
 
 </script>
 </body>
