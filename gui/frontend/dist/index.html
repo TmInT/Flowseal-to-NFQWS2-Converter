@@ -182,11 +182,12 @@ textarea {
           <label>Стратегии</label>
           <div id="stratlist" class="stratlist"></div>
         </div>
-        <div class="row">
+        <div class="row" style="flex-wrap:wrap">
           <label>Повторы</label>
           <select id="rounds" style="flex:none; width:64px" title="Сколько раз проверять каждую цель. Результаты плавающие — если итоги странные, повторите с двумя-тремя повторами"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select>
           <div class="check" title="Сначала замер с остановленным nfqws2: показывает, что реально заблокировано без обхода, и что стратегия ломает"><input type="checkbox" id="baseline" checked><span>Базовый замер</span></div>
           <div class="check" title="Набор dpi-checkers: POST 64 КБ на ~36 хостов, ищет заморозку после 16–20 КБ"><input type="checkbox" id="dpicheck" checked><span>DPI checkers</span></div>
+          <div class="check" title="QUIC-проба (UDP/443): жив ли QUIC-путь до www.youtube.com и discord.com при текущей стратегии. Видео всё чаще идёт по HTTP/3, а TCP-проверки его не видят — на провайдерах с дропом QUIC стратегия может «работать», а видео — нет"><input type="checkbox" id="quic" checked><span>QUIC</span></div>
         </div>
         <div class="row">
           <button class="primary" id="testBtn" onclick="doTest()">Запустить тест</button>
@@ -427,7 +428,7 @@ async function doTest() {
   const strat = Array.from(document.querySelectorAll("#stratlist input:checked")).map(c => c.value);
   if (!dir || !strat.length) { status("Укажите папку zapret в п. 1 и выберите хотя бы одну стратегию", "warn"); return; }
   const rounds = Math.max(1, parseInt($("rounds").value) || 1);
-  const per = $("dpicheck").checked ? 30 + 6 * rounds : 8 * rounds; // секунд на стратегию, по опыту
+  const per = ($("dpicheck").checked ? 30 + 6 * rounds : 8 * rounds) + ($("quic").checked ? 4 : 0); // секунд на стратегию, по опыту
   const mins = Math.max(1, Math.round(strat.length * per / 60) + ($("baseline").checked ? 1 : 0));
   if (!confirm("Проверить стратегий: " + strat.length + ", примерно " + mins + " мин.\n\nКаждая по очереди встанет на роутер — на это время обход всей сети будет работать по ней. Прежний конфиг и списки вернутся автоматически.\n\nПродолжить?")) return;
   testBusy(true); testReport = null;
@@ -437,23 +438,30 @@ async function doTest() {
     testReport = await window.go.main.App.TestStrategies(router(), {
       dir, iface: $("iface").value.trim(), policy: $("policy").value.trim(), gf: $("gf").value,
       ytws: $("ytws").value,
-      strategies: strat, baseline: $("baseline").checked, dpi: $("dpicheck").checked, rounds });
+      strategies: strat, baseline: $("baseline").checked, dpi: $("dpicheck").checked,
+      quic: $("quic").checked, rounds });
     renderTestResults();
   } catch (e) { status("Ошибка теста: " + e, "err"); log("ОШИБКА: " + e); }
   finally { testBusy(false); checkPending(); }
 }
 function doTestCancel() { try { window.go.main.App.CancelTest(); status("Остановка после текущей стратегии…"); } catch (e) {} }
-function baseRow(b) {
+function baseRow(b, quic) {
   return "<tr><td>—</td><td class='name'>Без обхода (базовый замер)</td><td class='sc'>" + b.score + "</td><td>" + b.standardOk + "/" + b.standardTotal +
-    "</td><td>" + b.pingOk + "</td><td class='dim'>—</td><td class='dim'>—</td><td>" + (b.dpiTotal ? b.dpiOk + "/" + b.dpiTotal + " ⌛" + b.dpiBlocked : "—") + "</td><td></td></tr>";
+    "</td><td>" + b.pingOk + "</td><td class='dim'>—</td><td class='dim'>—</td><td>" + (b.dpiTotal ? b.dpiOk + "/" + b.dpiTotal + " ⌛" + b.dpiBlocked : "—") + "</td>" +
+    (quic ? "<td>" + (b.quicTotal ? b.quicOk + "/" + b.quicTotal : "—") + "</td>" : "") + "<td></td></tr>";
 }
-function details(s) {
+function details(s, quic) {
   let h = "<table class='res'><tr><th>Цель</th><th>HTTP</th><th>TLS 1.2</th><th>TLS 1.3</th><th>Ping</th></tr>";
   (s.targets || []).forEach(t => {
     h += "<tr><td>" + esc(t.name) + "</td><td>" + st(t.http) + "</td><td>" + st(t.tls12) + "</td><td>" + st(t.tls13) + "</td><td>" +
       (t.pingOk ? t.pingMs + " мс" : "<span class='st ERROR'>таймаут</span>") + "</td></tr>";
   });
   h += "</table>";
+  if (quic && s.quic && s.quic.length) {
+    h += "<div style='margin-top:6px'><b>QUIC (UDP/443):</b> " + s.quic.map(q =>
+      esc(q.host) + " " + st(q.result) + (q.result === "OK" ? " " + q.ms + " мс" : "")).join(", ") +
+      " <span class='dim'>(жив ли QUIC-путь; видео часто идёт по HTTP/3)</span></div>";
+  }
   if (s.dpi && s.dpi.length) {
     h += "<div style='margin-top:6px'><b>DPI checkers:</b> откликнулись " + s.dpiOk + " из " + s.dpiTotal +
       (s.dpiBlocked ? ", заморозка после отправки — " + s.dpiBlocked : "") + "</div>";
@@ -485,15 +493,17 @@ function renderTestResults() {
       "<td class='sc'>" + s.score + "</td><td>" + s.standardOk + "/" + s.standardTotal + (s.ssl ? " <span class='st SSL'>SSL " + s.ssl + "</span>" : "") + "</td>" +
       "<td>" + s.pingOk + "</td><td>" + (r.baseline ? s.unblocked : "—") + "</td><td>" + (r.baseline ? s.broken : "—") + "</td>" +
       "<td>" + (r.withDpi && s.dpiTotal ? s.dpiOk + "/" + s.dpiTotal + (s.dpiBlocked ? " ⌛" + s.dpiBlocked : "") : "—") + "</td>" +
+      (r.withQuic ? "<td>" + (s.quicTotal ? s.quicOk + "/" + s.quicTotal : "—") + "</td>" : "") +
       "<td><a onclick=\"event.stopPropagation();pickStrategy('" + esc(s.name).replace(/'/g, "") + "')\">выбрать</a></td></tr>" +
-      "<tr id='det" + i + "' style='display:none'><td colspan='9'>" + details(s) + "</td></tr>";
+      "<tr id='det" + i + "' style='display:none'><td colspan='" + (r.withQuic ? 10 : 9) + "'>" + details(s, r.withQuic) + "</td></tr>";
   }).join("");
   const best = (r.results || []).find(s => s.best);
   $("testres").innerHTML =
     "<div class='note' style='margin:0 0 6px'>Итог = 70% цели (HTTP, TLS 1.2, TLS 1.3) + 30% DPI checkers; строка — подробности." +
     (r.baseline ? " «Разблок.» — целей, открывшихся там, где без обхода было заблокировано; «Сломано» — наоборот." : "") + "</div>" +
-    "<table class='res'><tr><th>#</th><th>Стратегия</th><th>Итог</th><th>Цели</th><th>Ping</th><th>Разблок.</th><th>Сломано</th><th>DPI</th><th></th></tr>" +
-    (r.baseline ? baseRow(r.baseline) : "") + rows + "</table>" +
+    "<table class='res'><tr><th>#</th><th>Стратегия</th><th>Итог</th><th>Цели</th><th>Ping</th><th>Разблок.</th><th>Сломано</th><th>DPI</th>" +
+    (r.withQuic ? "<th>QUIC</th>" : "") + "<th></th></tr>" +
+    (r.baseline ? baseRow(r.baseline, r.withQuic) : "") + rows + "</table>" +
     (r.fatal ? "<div class='note' style='color:var(--err);margin-top:6px'>" + esc(r.fatal) + "</div>" : "") +
     "<div class='note'>" + (r.restored ? "✓ Прежний конфиг роутера возвращён"
       : r.touched ? "⚠ Прежний конфиг роутера НЕ возвращён — смотрите сообщение об ошибке"
@@ -513,7 +523,8 @@ function saveTestReport() {
   L.push("");
   const line = (label, s) => L.push(label.padEnd(30) + "итог " + String(s.score).padStart(3) + "  цели " + (s.standardOk + "/" + s.standardTotal).padEnd(6) +
     " ping " + String(s.pingOk).padStart(2) + "  разблок. " + String(s.unblocked).padStart(2) + "  сломано " + String(s.broken).padStart(2) +
-    (s.dpiTotal ? "  DPI " + s.dpiOk + "/" + s.dpiTotal + " (заморозка " + s.dpiBlocked + ")" : "") + (s.note ? "  — " + s.note : ""));
+    (s.dpiTotal ? "  DPI " + s.dpiOk + "/" + s.dpiTotal + " (заморозка " + s.dpiBlocked + ")" : "") +
+    (s.quicTotal ? "  QUIC " + s.quicOk + "/" + s.quicTotal : "") + (s.note ? "  — " + s.note : ""));
   if (r.baseline) { line("Без обхода (базовый замер)", r.baseline); L.push(""); }
   (r.results || []).forEach(s => line(s.rank + ". " + s.name, s));
   if (r.fatal) L.push("  ОШИБКА: " + r.fatal);

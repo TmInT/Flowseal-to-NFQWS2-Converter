@@ -41,6 +41,7 @@ type Options struct {
 	Strategies []string        // имена .bat-пресетов (с расширением или без)
 	Baseline   bool            // сначала замер с остановленным nfqws2 — что заблокировано без обхода
 	DPI        bool            // проверка «TCP 16-20 freeze»
+	QUIC       bool            // проверка QUIC-пути (UDP/443, Version Negotiation)
 	Rounds     int             // повторов стандартной проверки (1..5)
 	Timeout    time.Duration   // таймаут одного запроса (по умолчанию 4 с)
 	DPIHosts   []DPIHost       // пусто — загрузить набор при запуске
@@ -97,6 +98,7 @@ type StrategyResult struct {
 	Note          string         `json:"note"`
 	Targets       []TargetResult `json:"targets"`
 	DPI           []DPIResult    `json:"dpi"`
+	QUIC          []QUICResult   `json:"quic"`
 	StandardOK    int            `json:"standardOk"`
 	StandardTotal int            `json:"standardTotal"`
 	SSL           int            `json:"ssl"`
@@ -104,6 +106,8 @@ type StrategyResult struct {
 	DPIOK         int            `json:"dpiOk"`
 	DPIBlocked    int            `json:"dpiBlocked"`
 	DPITotal      int            `json:"dpiTotal"`
+	QUICOK        int            `json:"quicOk"`
+	QUICTotal     int            `json:"quicTotal"`
 	Unblocked     int            `json:"unblocked"` // было заблокировано без обхода, теперь открывается
 	Broken        int            `json:"broken"`    // открывалось без обхода, теперь нет
 	Score         int            `json:"score"`     // совокупный итог, 0..100
@@ -137,12 +141,13 @@ type Report struct {
 	Fatal     string            `json:"fatal"`
 	Cancelled bool              `json:"cancelled"`
 	WithDPI   bool              `json:"withDpi"`
+	WithQUIC  bool              `json:"withQuic"`
 }
 
 // Run по очереди ставит каждую стратегию на роутер и проверяет её с этого ПК.
 // Независимо от исхода возвращает прежний конфиг и списки на место.
 func Run(ctx context.Context, r Router, o Options) *Report {
-	rep := &Report{Started: time.Now(), WithDPI: o.DPI}
+	rep := &Report{Started: time.Now(), WithDPI: o.DPI, WithQUIC: o.QUIC}
 	if o.Sleep == nil {
 		o.Sleep = time.Sleep
 	}
@@ -463,6 +468,15 @@ func measure(ctx context.Context, o *Options, res *StrategyResult) {
 			res.DPI[i] = r
 		})
 	}
+	if o.QUIC && ctx.Err() == nil {
+		// UDP теряет пакеты: делается 2 попытки на хост, таймаут 2 с — ответы VN
+		// от живого пути приходят почти мгновенно
+		res.QUIC = make([]QUICResult, len(quicProbeHosts))
+		parallel(ctx, len(quicProbeHosts), len(quicProbeHosts), func(i int) {
+			r, ms := CheckQUIC(ctx, quicProbeHosts[i], 2*time.Second)
+			res.QUIC[i] = QUICResult{Host: quicProbeHosts[i], Result: r, MS: ms}
+		})
+	}
 }
 
 // score — совокупный итог: стандартные проверки (Discord, YouTube...) с весом 70%
@@ -517,6 +531,14 @@ func (rep *Report) finish() {
 				case StatusBlocked:
 					s.DPIBlocked++
 				}
+			}
+		}
+		// QUIC — информационная проверка: в счёт (score) не входит,
+		// сравнение с базовым замером делается на фронтенде
+		for _, q := range s.QUIC {
+			s.QUICTotal++
+			if q.Result == StatusOK {
+				s.QUICOK++
 			}
 		}
 		s.Score = score(s, rep.WithDPI)

@@ -26,6 +26,7 @@ type TestRequest struct {
 	Strategies []string `json:"strategies"`
 	Baseline   bool     `json:"baseline"`
 	DPI        bool     `json:"dpi"`
+	QUIC       bool     `json:"quic"` // проверка QUIC-пути (UDP/443)
 	Rounds     int      `json:"rounds"`
 }
 
@@ -83,6 +84,7 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 		Strategies: req.Strategies,
 		Baseline:   req.Baseline,
 		DPI:        req.DPI,
+		QUIC:       req.QUIC,
 		Rounds:     req.Rounds,
 		Cancel:     cancel,
 		OnJournal:  onJournal,
