@@ -21,7 +21,9 @@ type Target struct {
 }
 
 // defaultTargetLines — набор из utils/targets.txt Flowseal (дополнен проверкой
-// реального контента Discord: аватары/эмодзи — CDN, рамки/встраиваемые картинки — медиа-прокси).
+// реального контента Discord: аватары/эмодзи — CDN, рамки/встраиваемые картинки —
+// медиа-прокси) и rutracker.org — реальная блокировка по всей стране: цель
+// показывает, пробивает ли стратегия настоящую блокировку, а не отсутствие оной.
 var defaultTargetLines = []struct{ name, value string }{
 	{"Discord Main", "https://discord.com"},
 	{"Discord Gateway", "https://gateway.discord.gg"},
@@ -34,6 +36,7 @@ var defaultTargetLines = []struct{ name, value string }{
 	{"YouTube Video Redirect", "https://redirector.googlevideo.com"},
 	{"Google Main", "https://www.google.com"},
 	{"Google Gstatic", "https://www.gstatic.com"},
+	{"Rutracker", "https://rutracker.org"},
 	{"Cloudflare Web", "https://www.cloudflare.com"},
 	{"Cloudflare CDN", "https://cdnjs.cloudflare.com"},
 	{"Cloudflare DNS 1.1.1.1", "PING:1.1.1.1"},
@@ -42,13 +45,13 @@ var defaultTargetLines = []struct{ name, value string }{
 	{"Google DNS 8.8.4.4", "PING:8.8.4.4"},
 }
 
-// discordContentTargets — проверка контента Discord: доступность корня домена
-// (как в targets.txt Flowseal) ничего не говорит о загрузке аватаров/эмодзи/рамок,
-// поэтому CDN проверяется реальным файлом (дефолтный аватар — стабильный 200),
-// а media-прокси рамок/встраиваемых картинок — отдельной целью.
-var discordContentTargets = []struct{ name, value string }{
+// contentTargetLines — цели, которые обязаны быть в наборе независимо от
+// utils/targets.txt папки Flowseal: домены добавляются в user.list на время
+// теста автоматически (rutracker в списках Flowseal и стока нет).
+var contentTargetLines = []struct{ name, value string }{
 	{"Discord CDN", "https://cdn.discordapp.com/embed/avatars/0.png"},
 	{"Discord Media", "https://media.discordapp.net"},
+	{"Rutracker", "https://rutracker.org"},
 }
 
 // DefaultTargets — то, чем пользуется test zapret.ps1, когда нет targets.txt.
@@ -105,12 +108,12 @@ func LoadTargets(flowsealDir string) []Target {
 			}
 		}
 	}
-	return ensureDiscordContent(out)
+	return ensureContentTargets(out)
 }
 
-// ensureDiscordContent дописывает/обновляет цели контента Discord по хосту.
-func ensureDiscordContent(ts []Target) []Target {
-	for _, d := range discordContentTargets {
+// ensureContentTargets дописывает/обновляет обязательные цели по хосту.
+func ensureContentTargets(ts []Target) []Target {
+	for _, d := range contentTargetLines {
 		t, ok := NewTarget(d.name, d.value)
 		if !ok {
 			continue

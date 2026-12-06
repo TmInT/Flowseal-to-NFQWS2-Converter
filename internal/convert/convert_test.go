@@ -216,6 +216,44 @@ func TestConfigIsShellSafe(t *testing.T) {
 	}
 }
 
+// Служебные строки-заглушки Flowseal («never leave empty») не должны попадать
+// в роутерные списки: domain.example.abc — пример формата, 203.0.113.113/32 —
+// «пустой» маркер ipset-файлов.
+func TestListAdditionsSkipsFlowsealPlaceholders(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "lists"), 0o755)
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, "lists", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ровно то, что сеет service.bat :load_user_lists
+	write("list-general-user.txt", "# Never leave this file empty\ndomain.example.abc\n")
+	write("list-exclude-user.txt", "domain.example.abc\n")
+	write("ipset-exclude-user.txt", "203.0.113.113/32\n")
+	write("list-general.txt", "discord.com\n")
+
+	adds, warns := ListAdditions(dir)
+	if len(adds["user.list"]) != 1 || adds["user.list"][0] != "discord.com" {
+		t.Errorf("user.list.add = %v, want только discord.com", adds["user.list"])
+	}
+	if len(adds["exclude.list"]) != 0 {
+		t.Errorf("exclude.list.add = %v, want пусто (только заглушка)", adds["exclude.list"])
+	}
+	if len(adds["ipset_exclude.list"]) != 0 {
+		t.Errorf("ipset_exclude.list.add = %v, want пусто (только TEST-NET заглушка)", adds["ipset_exclude.list"])
+	}
+	for _, ln := range append(append([]string{}, adds["user.list"]...), adds["exclude.list"]...) {
+		if strings.Contains(ln, "example") {
+			t.Errorf("заглушка domain.example.abc просочилась: %v", ln)
+		}
+	}
+	// предупреждение о малом user.list.add — только когда реальных доменов нет вообще
+	if len(warns) != 0 {
+		t.Errorf("неожиданные предупреждения: %v", warns)
+	}
+}
+
 // Конфиги 2.0 разбираются шеллом init-скрипта: каждая строка переменных —
 // один аргумент (без пробелов, $, кавычек и обратных кавычек).
 func TestConfigV2IsShellSafe(t *testing.T) {

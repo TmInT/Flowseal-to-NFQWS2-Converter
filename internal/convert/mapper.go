@@ -679,6 +679,17 @@ func defaultRouterLists() routerLists {
 	}
 }
 
+// flowsealPlaceholders — служебные строки-заглушки из seed-файлов Flowseal
+// (service.bat :load_user_lists): «never leave this file empty» — пустой включающий
+// список на nfqws2 матчит весь трафик, поэтому Flowseal кладёт маркеры в
+// list-*-user.txt / ipset-*-user.txt. Это примеры формата и «пустые» IP, а не домены —
+// в роутерные списки и инлайн-аргументы им делать нечего.
+var flowsealPlaceholders = map[string]bool{
+	"domain.example.abc": true, // пример для новичков (list-general-user, list-exclude-user)
+	"203.0.113.113/32":   true, // TEST-NET-3: «пустая» заглушка ipset-файлов (ipset-all, ipset-exclude)
+	"203.0.113.113":      true, // на случай записи без маски
+}
+
 // domainListFromFile reads a flowseal list file into normalized domains.
 func domainListFromFile(flowsealDir, file string) ([]string, error) {
 	p := file
@@ -701,6 +712,9 @@ func domainListFromFile(flowsealDir, file string) ([]string, error) {
 	for _, ln := range strings.Split(string(data), "\n") {
 		ln = strings.TrimSpace(strings.ReplaceAll(ln, "\r", ""))
 		if ln == "" || strings.HasPrefix(ln, "#") || strings.HasPrefix(ln, "//") {
+			continue
+		}
+		if flowsealPlaceholders[strings.ToLower(ln)] {
 			continue
 		}
 		out = append(out, strings.ToLower(ln))

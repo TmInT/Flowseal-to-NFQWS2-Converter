@@ -253,8 +253,8 @@ func TestTargetsFile(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "utils"), 0o755)
 	os.WriteFile(filepath.Join(dir, "utils", "targets.txt"), []byte("A = \"https://a.example/x\"\r\nB = \"PING:1.1.1.1\"\n# c\n"), 0o644)
 	ts := LoadTargets(dir)
-	// 2 из файла + 2 цели контента Discord (CDN-ассет и media-прокси)
-	if len(ts) != 4 || ts[0].Host != "a.example" || !ts[1].PingOnly || ts[1].Host != "1.1.1.1" {
+	// 2 из файла + обязательные цели: CDN-ассет, media-прокси и rutracker
+	if len(ts) != 5 || ts[0].Host != "a.example" || !ts[1].PingOnly || ts[1].Host != "1.1.1.1" {
 		t.Fatalf("targets.txt разобран неверно: %+v", ts)
 	}
 	if ts[2].Host != "cdn.discordapp.com" || !strings.HasSuffix(ts[2].URL, "/embed/avatars/0.png") {
@@ -263,12 +263,15 @@ func TestTargetsFile(t *testing.T) {
 	if ts[3].Host != "media.discordapp.net" {
 		t.Errorf("Discord Media: %+v, want media.discordapp.net", ts[3])
 	}
+	if ts[4].Host != "rutracker.org" {
+		t.Errorf("Rutracker: %+v, want rutracker.org", ts[4])
+	}
 	// одноимённая цель из targets.txt обновляется до проверяемого URL, дублей нет
 	os.WriteFile(filepath.Join(dir, "utils", "targets.txt"),
 		[]byte("CDN = \"https://cdn.discordapp.com\"\n"), 0o644)
 	ts = LoadTargets(dir)
-	if len(ts) != 2 || !strings.HasSuffix(ts[0].URL, "/embed/avatars/0.png") ||
-		ts[1].Host != "media.discordapp.net" {
+	if len(ts) != 3 || !strings.HasSuffix(ts[0].URL, "/embed/avatars/0.png") ||
+		ts[1].Host != "media.discordapp.net" || ts[2].Host != "rutracker.org" {
 		t.Errorf("цель CDN не обновлена или продублирована: %+v", ts)
 	}
 	if len(DefaultTargets) != len(defaultTargetLines) || DefaultTargets[0].Host != "discord.com" {

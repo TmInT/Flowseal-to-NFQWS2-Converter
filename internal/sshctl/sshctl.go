@@ -1,4 +1,4 @@
-﻿// Package sshctl управляет nfqws2 на роутере по SSH (Entware/dropbear):
+// Package sshctl управляет nfqws2 на роутере по SSH (Entware/dropbear):
 // /opt/etc/init.d/S51nfqws2 {start|stop|restart|reload|status}, чтение/запись файлов.
 package sshctl
 
@@ -207,4 +207,3 @@ func (c *Client) MergeList(name string, additions []string) (int, error) {
 	}
 	return added, nil
 }
-
