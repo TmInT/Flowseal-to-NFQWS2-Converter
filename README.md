@@ -15,7 +15,7 @@
 4. Введите свой пароль для доступа к Entware по SSH
 5. Нажмите на кнопку "Установить на роутер"
 
-<img width="1006" height="773" alt="F2N_Guide" src="https://github.com/user-attachments/assets/893ebddc-4b82-45bb-b863-4b26385f4f5e" />
+<img width="1006" height="650" alt="F2N-1" src="https://github.com/user-attachments/assets/52590c25-0b52-46cc-a3c4-717c68e54084" />
 
 После нажатия на кнопку "Установить на роутер" будет контрольный вопрос
 
