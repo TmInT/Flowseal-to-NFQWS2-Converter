@@ -162,10 +162,13 @@ func applyUpdate(dir string, withCLI bool) []string {
 	return notes
 }
 
-// cleanupStaleUpdateFiles удаляет остатки прошлых обновлений и неудачных скачиваний.
-// f2n-gui.exe.old (откат последней версии) сохраняется.
+// cleanupStaleUpdateFiles удаляет остатки прошлых обновлений и неудачных скачиваний
+// (включая оборванные .part). f2n-gui.exe.old (откат последней версии) сохраняется.
 func cleanupStaleUpdateFiles(dir string) {
-	for _, n := range []string{"f2n-gui.exe~", "f2n.exe~", "f2n-gui.exe.new", "f2n.exe.new"} {
+	for _, n := range []string{
+		"f2n-gui.exe~", "f2n.exe~", "f2n-gui.exe.new", "f2n.exe.new",
+		"f2n-gui.exe.new.part", "f2n.exe.new.part",
+	} {
 		_ = os.Remove(filepath.Join(dir, n))
 	}
 }
@@ -264,6 +267,11 @@ func downloadTo(ctx context.Context, url, dst string, progress func(string)) err
 	if err != nil {
 		return err
 	}
+	// единственный владелец файла — эта функция: штатный путь закрывает сам,
+	// defer лишь подчищает ранние выходы (повторный close у уже закрытого
+	// файла возвращал «file already closed» и ломал обновление после
+	// полностью успешного скачивания — v2.0.4–v2.0.5)
+	defer f.Close()
 	var done int64
 	buf := make([]byte, 64*1024)
 	lastPct := -1
@@ -271,7 +279,6 @@ func downloadTo(ctx context.Context, url, dst string, progress func(string)) err
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, werr := f.Write(buf[:n]); werr != nil {
-				f.Close()
 				return werr
 			}
 			done += int64(n)
@@ -283,7 +290,6 @@ func downloadTo(ctx context.Context, url, dst string, progress func(string)) err
 			}
 		}
 		if rerr != nil {
-			f.Close()
 			if rerr == io.EOF {
 				break
 			}

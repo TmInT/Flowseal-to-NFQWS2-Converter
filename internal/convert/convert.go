@@ -38,7 +38,7 @@ type Result struct {
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v2.0.5"
+var toolVersion = "F2N v2.0.6"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }

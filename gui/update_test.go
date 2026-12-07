@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -88,13 +94,15 @@ func TestCleanupStaleUpdateFiles(t *testing.T) {
 	write("f2n.exe~")
 	write("f2n-gui.exe.new")
 	write("f2n.exe.new")
+	write("f2n-gui.exe.new.part")
+	write("f2n.exe.new.part")
 	write("f2n-gui.exe")
 	write("f2n.exe")
 	write("backups-не-трогать.txt")
 
 	cleanupStaleUpdateFiles(dir)
 
-	for _, n := range []string{"f2n-gui.exe~", "f2n.exe~", "f2n-gui.exe.new", "f2n.exe.new"} {
+	for _, n := range []string{"f2n-gui.exe~", "f2n.exe~", "f2n-gui.exe.new", "f2n.exe.new", "f2n-gui.exe.new.part", "f2n.exe.new.part"} {
 		if _, err := os.Stat(filepath.Join(dir, n)); !os.IsNotExist(err) {
 			t.Errorf("%s не удалён", n)
 		}
@@ -103,5 +111,56 @@ func TestCleanupStaleUpdateFiles(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
 			t.Errorf("%s удалён ошибочно", n)
 		}
+	}
+}
+
+// Скачивалка: штатный путь кладёт точное содержимое в dst без .part и без
+// «file already closed» (двойной close ломал обновление v2.0.4–v2.0.5 после
+// полностью успешного скачивания).
+func TestDownloadToSuccess(t *testing.T) {
+	body := bytes.Repeat([]byte{0xAB}, 3*1024*1024) // несколько чтений из сети
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	dst := filepath.Join(t.TempDir(), "f2n-gui.exe.new")
+	var pct []string
+	if err := downloadTo(context.Background(), srv.URL, dst, func(msg string) { pct = append(pct, msg) }); err != nil {
+		t.Fatalf("downloadTo: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("dst не создан: %v", err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Errorf("содержимое не совпало: %d байт, want %d", len(got), len(body))
+	}
+	if _, err := os.Stat(dst + ".part"); !os.IsNotExist(err) {
+		t.Errorf(".part остался после успешного скачивания")
+	}
+	if len(pct) == 0 || !strings.Contains(pct[len(pct)-1], "100%") {
+		t.Errorf("прогресс без финальных 100%%: %v", pct)
+	}
+}
+
+// Обрыв посреди потока: ошибка скачивания возвращается (не «already closed»),
+// dst не создаётся.
+func TestDownloadToTruncated(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write(bytes.Repeat([]byte{0x01}, 100)) // оборвали, Content-Length не выполнен
+	}))
+	defer srv.Close()
+
+	dst := filepath.Join(t.TempDir(), "f2n-gui.exe.new")
+	if err := downloadTo(context.Background(), srv.URL, dst, nil); err == nil {
+		t.Fatal("обрыв не обнаружен, обновление поставило бы битый файл")
+	} else if strings.Contains(err.Error(), "already closed") {
+		t.Errorf("ошибка double-close вместо скачивания: %v", err)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Errorf("dst создан при оборванном скачивании")
 	}
 }
