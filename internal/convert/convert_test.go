@@ -57,35 +57,28 @@ func TestAllPresetsConvertWithoutLoss(t *testing.T) {
 	}
 }
 
-// Позиция разреза: winws "1" = после первого байта = nfqws2 "2".
-// pos=1 библиотека удаляет и разрез не происходит.
-func TestSplitPositionIsShifted(t *testing.T) {
-	badPos := regexp.MustCompile(`pos=1([,:"]|\s|$)`)
-	for _, name := range presetNames(t) {
-		conf := runPreset(t, name, "all").Conf
-		if badPos.MatchString(conf) {
-			t.Errorf("%s: устаревшая позиция разреза pos=1 на смещении %v", name, badPos.FindStringIndex(conf))
-		}
-	}
+// Позиция разреза: семантика winws и nfqws2 совпадает, числовые позиции
+// передаются как есть (C-резолвер nfqws2 сам прибавляет +1 к смещению).
+func TestSplitPositionIsNative(t *testing.T) {
 	conf := runPreset(t, "general (ALT11)", "all").Conf
 	for _, want := range []string{
-		"--lua-desync=multisplit:pos=2:seqovl=664:seqovl_pattern=tls_clienthello_www_sferum_ru",
-		"--lua-desync=multisplit:pos=2:seqovl=681:seqovl_pattern=tls_clienthello_www_google_com:ip_id=zero",
+		"--lua-desync=multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello_www_sferum_ru",
+		"--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_clienthello_www_google_com:ip_id=zero",
 	} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("ALT11: нет %q", want)
 		}
 	}
 	conf = runPreset(t, "general (ALT7)", "all").Conf
-	if !strings.Contains(conf, "multisplit:pos=3,sniext+1:seqovl=679") {
-		t.Errorf("ALT7: split-pos=2,sniext+1 должен стать pos=3,sniext+1")
+	if !strings.Contains(conf, "multisplit:pos=2,sniext+1:seqovl=679") {
+		t.Errorf("ALT7: split-pos=2,sniext+1 должен остаться pos=2,sniext+1")
 	}
 }
 
 func TestConvPos(t *testing.T) {
 	cases := map[string]string{
-		"": "", "1": "2", "2,sniext+1": "3,sniext+1", "1,midsld": "2,midsld",
-		"midsld": "midsld", "host,midsld": "host,midsld", "-10": "-10", "10,-10": "11,-10",
+		"": "", "1": "1", "2,sniext+1": "2,sniext+1", "1,midsld": "1,midsld",
+		"midsld": "midsld", "host,midsld": "host,midsld", "-10": "-10", "10,-10": "10,-10",
 	}
 	for in, want := range cases {
 		if got := convPos(in); got != want {
@@ -305,7 +298,7 @@ func TestMapProfileEdgeCases(t *testing.T) {
 	// старые имена режимов winws: split = fakedsplit, disorder = fakeddisorder
 	p = &flowseal.Profile{FilterTCP: []string{"443"}, Desync: []string{"fake", "split", "disorder"}, SplitPos: "1", Fooling: []string{"badseq"}}
 	m = mapProfile(p, b)
-	for _, want := range []string{"--lua-desync=fakedsplit:pos=2:tcp_seq=-10000:tcp_ack=-66000:tcp_ts_up", "--lua-desync=fakeddisorder:pos=2:tcp_seq=-10000"} {
+	for _, want := range []string{"--lua-desync=fakedsplit:pos=1:tcp_seq=-10000:tcp_ack=-66000:tcp_ts_up", "--lua-desync=fakeddisorder:pos=1:tcp_seq=-10000"} {
 		if !strings.Contains(join(m.args), want) {
 			t.Errorf("нет %q в:\n%s", want, join(m.args))
 		}

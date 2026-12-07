@@ -151,9 +151,14 @@ type warnFunc func(format string, a ...interface{})
 //   - fooling в winws искажает только фейки; реальные сегменты уходят как есть.
 //     В nfqws2 fooling-аргументы применяются ко всему, что отправляет функция,
 //     поэтому multisplit/multidisorder их не получают.
-//   - позиция разреза: winws задаёт длину первой части (1 = сразу после первого байта),
-//     nfqws2 — начало следующей части, поэтому числовые позиции сдвигаются на 1.
+//   - позиция разреза передаётся как есть: числовая позиция в winws и nfqws2
+//     означает одно и то же («резать после N байт»). C-резолвер nfqws2
+//     (luacall_resolve_pos/luacall_resolve_multi_pos в nfq2/lua.c) трактует число
+//     как смещение с нуля и возвращает его в Lua уже со смещением +1 (pos+!bZeroBased),
+//     поэтому winws split-pos=1 → nfqws2 pos=1 (разрез после первого байта).
+//     Значение 1 в Lua (пустая первая часть, то есть pos=0) отбрасывается delete_pos_1.
 //     Маркеры (midsld, host...) в обеих системах указывают на один и тот же байт.
+//     (Правило «сдвиг +1» из аудита 2026-11-26 было ошибкой, см. HANDOFF 2026-12-07.)
 //   - --dpi-desync-cutoff действует на весь профиль, а --out-range в nfqws2 только
 //     на последующие инстансы — поэтому он идёт первым.
 //   - фейки: winws отправляет все фейки протокола по очереди, каждый repeats раз;
@@ -545,14 +550,12 @@ func rangeArg(p *flowseal.Profile, warnf warnFunc) string {
 	return ""
 }
 
-// convPos: числовые позиции разреза winws сдвигаются на 1 (см. mapProfile),
-// маркеры и отрицательные позиции остаются как есть.
+// convPos: позиции разреза передаются как есть (числовые, маркерные и
+// отрицательные — семантика winws и nfqws2 совпадает, см. mapProfile).
+// Нормализуются только пробелы вокруг элементов списка.
 func convPos(list string) string {
 	var out []string
 	for _, mk := range splitCSV(list) {
-		if n, err := strconv.Atoi(mk); err == nil && n > 0 {
-			mk = strconv.Itoa(n + 1)
-		}
 		out = append(out, mk)
 	}
 	return strings.Join(out, ",")

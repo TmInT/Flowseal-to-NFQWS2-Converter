@@ -101,6 +101,8 @@ func newLuaVM(t *testing.T) *luaVM {
 	}))
 
 	// позиции маркеров: 1-based, как отдаёт C-код nfqws2
+	// (числовая позиция N в C-резолвере — это смещение с нуля, в Lua он
+	// возвращает N+1; отрицательная -N — смещение len-N, в Lua len-N+1)
 	markers := map[string]int{"host": 101, "endhost": 116, "sld": 105, "endsld": 112, "midsld": 108, "sniext": 60}
 	resolve := func(data, mk string) (int, bool) {
 		base, off := mk, 0
@@ -111,7 +113,7 @@ func newLuaVM(t *testing.T) *luaVM {
 		var pos int
 		if n, err := strconv.Atoi(base); err == nil {
 			if n > 0 {
-				pos = n
+				pos = n + 1
 			} else {
 				pos = len(data) + 1 + n
 			}
@@ -322,11 +324,13 @@ func mustLine(t *testing.T, lines []string, sub string) string {
 	return ""
 }
 
-// Позиция разреза: с pos=2 запрос режется после первого байта, с pos=1 — нет.
+// Позиция разреза: pos=1 (как в winws) C-резолвер отдаёт в Lua как 2,
+// запрос режется после первого байта; pos=0 резолвится в пустую первую
+// часть и разреза не происходит.
 func TestLuaSplitPosition(t *testing.T) {
 	v := newLuaVM(t)
 	lines := v.loadConf(runPreset(t, "general (ALT11)", "all").Conf)
-	line := mustLine(t, lines, "multisplit:pos=2:seqovl=664:seqovl_pattern=tls_clienthello_www_sferum_ru")
+	line := mustLine(t, lines, "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello_www_sferum_ru")
 	if verdict := v.run(line, "tls_client_hello"); verdict != 2 || len(v.sends) != 2 {
 		t.Fatalf("verdict=%d sends=%d, want DROP и 2 сегмента", verdict, len(v.sends))
 	}
@@ -341,10 +345,9 @@ func TestLuaSplitPosition(t *testing.T) {
 			t.Errorf("реальный сегмент получил fooling %q", s.fooling)
 		}
 	}
-	// прежний вариант конвертера: позиция "как в winws"
 	v.sends = nil
-	if verdict := v.run(strings.Replace(line, "pos=2", "pos=1", 1), "tls_client_hello"); verdict != -1 || len(v.sends) != 0 {
-		t.Errorf("pos=1 должен ничего не отправлять: verdict=%d sends=%d", verdict, len(v.sends))
+	if verdict := v.run(strings.Replace(line, "pos=1", "pos=0", 1), "tls_client_hello"); verdict != -1 || len(v.sends) != 0 {
+		t.Errorf("pos=0 должен ничего не отправлять: verdict=%d sends=%d", verdict, len(v.sends))
 	}
 }
 
@@ -388,7 +391,7 @@ func TestLuaFakedsplitFooling(t *testing.T) {
 	v := newLuaVM(t)
 	lines := v.loadConf(runPreset(t, "general (FAKE TLS AUTO ALT)", "all").Conf)
 	// badseq-increment=2 из пресета → tcp_seq=2
-	line := mustLine(t, lines, "fakedsplit:pos=2:tcp_seq=2:tcp_ack=-66000:tcp_ts_up")
+	line := mustLine(t, lines, "fakedsplit:pos=1:tcp_seq=2:tcp_ack=-66000:tcp_ts_up")
 	if verdict := v.run(line, "tls_client_hello"); verdict != 2 || len(v.sends) != 6 {
 		t.Fatalf("verdict=%d sends=%d, want DROP и 6 отправок", verdict, len(v.sends))
 	}

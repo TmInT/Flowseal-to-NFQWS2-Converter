@@ -61,24 +61,24 @@ func TestLuaV2EveryInstanceResolves(t *testing.T) {
 }
 
 // Профиль GooglevideoWS (YouTube WS ws-disorder): multidisorder по 1,midsld-1 —
-// позицию 1 библиотека удаляет (delete_pos_1), остаётся разрез на midsld-1 (107):
-// два сегмента, вместе равные исходному пейлоаду.
+// позиция 1 C-резолвер отдаёт в Lua как 2 (разрез после первого байта), вместе
+// с midsld-1 (107) получается 3 сегмента, вместе равные исходному пейлоаду.
 func TestLuaV2WssizeProfileMultidisorder(t *testing.T) {
 	v := newLuaVM(t)
 	lines := v.loadConf(runPreset2(t, "general (ALT11)", "disabled").Conf)
 	line := mustLine(t, lines, "multidisorder:pos=1,midsld-1:ip_id=zero")
-	if verdict := v.run(line, "tls_client_hello"); verdict != 2 || len(v.sends) != 2 {
-		t.Fatalf("verdict=%d sends=%d, want DROP и 2 сегмента", verdict, len(v.sends))
+	if verdict := v.run(line, "tls_client_hello"); verdict != 2 || len(v.sends) != 3 {
+		t.Fatalf("verdict=%d sends=%d, want DROP и 3 сегмента", verdict, len(v.sends))
 	}
 	data := testPayload()
-	// разрез перед байтом 107 (midsld-1): части data[:106] и data[106:], порядок disorder — обратный
-	if len(v.sends) == 2 &&
-		((v.sends[0].payload == data[106:] && v.sends[1].payload == data[:106]) ||
-			(v.sends[0].payload == data[:106] && v.sends[1].payload == data[106:])) {
+	// разрезы после байта 1 и перед байтом 107 (midsld-1): части data[:1],
+	// data[1:106] и data[106:]; порядок disorder — обратный
+	if len(v.sends) == 3 &&
+		v.sends[0].payload == data[106:] && v.sends[1].payload == data[1:106] && v.sends[2].payload == data[:1] {
 		return
 	}
-	t.Errorf("сегменты не равны data[:106] и data[106:]: %d и %d байт",
-		len(v.sends[0].payload), len(v.sends[1].payload))
+	t.Errorf("сегменты не равны data[:1], data[1:106] и data[106:]: %d, %d и %d байт",
+		len(v.sends[0].payload), len(v.sends[1].payload), len(v.sends[2].payload))
 }
 
 // quic_upgrade из quic-upgrade.lua Flowseal: шлёт QUIC v2 long header с DCID/SCID
