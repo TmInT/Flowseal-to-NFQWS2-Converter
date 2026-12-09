@@ -30,7 +30,7 @@ const usage = `f2n — конвертер профилей Flowseal (zapret-disc
 
 Флаги:
   -o путь        каталог результата (по умолчанию ./converted)
-  -iface имя     WAN-интерфейс роутера (по умолчанию eth3)
+  -iface имя     WAN-интерфейс роутера (по умолчанию eth3; при деплое определяется автоматически)
   -policy имя    имя политики Keenetic (по умолчанию nfqws)
   -gf режим      Game Filter: disabled|tcp|udp|all (по умолчанию disabled)
   -zapret N      версия Zapret в папке: 1 (winws.exe) | 2 (winws2.exe); по умолчанию определяется по батнику
@@ -193,6 +193,18 @@ func main() {
 		if _, err := sc.Run("test -f " + sshctl.ConfPath + " && echo ok"); err != nil {
 			fmt.Fprintf(os.Stderr, "f2n: SSH: %v\n", err)
 			os.Exit(1)
+		}
+		// WAN-интерфейс определяется по маршруту по умолчанию роутера: значения
+		// вида eth3 по умолчанию может не быть (ppp0, eth2.4, nwg1)
+		if wan, err := sc.DetectWanIfaces(); err == nil && wan != "" {
+			if wan != iface {
+				fmt.Printf("WAN-интерфейс роутера: %s (в флаге -iface %s — используется %s)\n", wan, iface, wan)
+				iface = wan
+			} else {
+				fmt.Println("WAN-интерфейс роутера: " + wan)
+			}
+		} else {
+			fmt.Println("WAN-интерфейс определить не удалось — используется " + iface)
 		}
 		if checkOnly {
 			fmt.Println("SSH: доступ есть, конфиг найден. Полная проверка записи будет выполнена при деплое.")

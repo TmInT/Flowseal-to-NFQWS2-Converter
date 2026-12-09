@@ -66,5 +66,7 @@ func (r sshRouter) WriteFile(path, content string) error {
 	return r.c.WriteFile(path, content)
 }
 
+func (r sshRouter) DetectWanIfaces() (string, error) { return r.c.DetectWanIfaces() }
+
 // интерфейс собран полностью
 var _ strattest.Router = sshRouter{}

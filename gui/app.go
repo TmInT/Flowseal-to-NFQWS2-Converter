@@ -169,12 +169,19 @@ func (a *App) sshClient(r Router) *sshctl.Client {
 	return sshctl.New(sshctl.Options{Host: r.Host, Port: port, User: r.User, Pass: r.Pass})
 }
 
-// RouterCheck проверяет SSH-доступ и наличие конфига nfqws2.
+// RouterCheck проверяет SSH-доступ и наличие конфига nfqws2, попутно
+// показывает WAN-интерфейс роутера (маршрут по умолчанию).
 func (a *App) RouterCheck(r Router) (string, error) {
 	c := a.sshClient(r)
 	out, err := c.Run("test -f /opt/etc/nfqws2/nfqws2.conf && echo 'SSH OK, конфиг на месте' && /opt/etc/init.d/S51nfqws2 status")
 	if err != nil {
 		return out, err
+	}
+	if wan, err := c.DetectWanIfaces(); err == nil && wan != "" {
+		out += "\nWAN-интерфейс (маршрут по умолчанию роутера): " + wan
+		if conf, rerr := c.ReadFile(sshctl.ConfPath); rerr == nil {
+			out += "\nВ конфиге: ISP_INTERFACE='" + sshctl.ISPInterfaceValue(conf) + "'"
+		}
 	}
 	return out, nil
 }
@@ -261,9 +268,9 @@ func (a *App) emitProgress(step, total int, msg string) {
 // deployKit: бэкап → конфиг → списки (дополнение с бэкапами) → restart → статус.
 // src — подпись источника конфига для журнала (версия Zapret).
 func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string, updateLists bool, src string) ([]string, error) {
-	// Точный план шагов: источник, бэкап, конфиг, списки (4 шт. либо «не изменялись»),
-	// restart, статус, iptables, готово.
-	total := 7
+	// Точный план шагов: источник, интерфейс, бэкап, конфиг, списки (4 шт. либо
+	// «не изменялись»), restart, статус, iptables, готово.
+	total := 8
 	if updateLists {
 		total += 4
 	} else {
@@ -286,6 +293,22 @@ func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string,
 	bak := "/opt/etc/nfqws2/nfqws2.conf.bak-f2n-" + stamp
 	curConf, rerr := c.ReadFile("/opt/etc/nfqws2/nfqws2.conf")
 	logf("Источник конфигурации: конвертация " + src)
+	// WAN-интерфейс определяется по маршрутам по умолчанию роутера: конфиг мог быть
+	// собран на другом ПК/роутере, а правила iptables с чужим интерфейсом ставятся
+	// мимо трафика — обход выглядит работающим, но молча не действует.
+	if wan, derr := c.DetectWanIfaces(); derr == nil && wan != "" {
+		if cur := sshctl.ISPInterfaceValue(conf); cur == wan {
+			logf("Интерфейс: " + wan + " (маршрут по умолчанию роутера, совпадает с конфигом)")
+		} else {
+			conf, _ = sshctl.PatchISPInterface(conf, wan)
+			if cur == "" {
+				cur = "пусто"
+			}
+			logf("Интерфейс: " + wan + " (маршрут по умолчанию роутера; в конфиге был " + cur + " — заменён)")
+		}
+	} else {
+		logf("Интерфейс: маршрут по умолчанию не определён — оставлен из конфига (" + sshctl.ISPInterfaceValue(conf) + ")")
+	}
 	if _, err := c.Run("cp /opt/etc/nfqws2/nfqws2.conf " + bak); err != nil {
 		return nil, fmt.Errorf("бэкап: %w", err)
 	}

@@ -5,6 +5,7 @@ package sshctl
 import (
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 	"time"
 
@@ -206,4 +207,79 @@ func (c *Client) MergeList(name string, additions []string) (int, error) {
 		return 0, fmt.Errorf("запись %s: %w", name, err)
 	}
 	return added, nil
+}
+
+// WanIfaceCmd — определение WAN-интерфейсов роутера одним вызовом: маршруты
+// по умолчанию IPv4 и IPv6 (утилита ip) и запасной «route -n» на случай,
+// если ip в Entware нет. grep без совпадений даёт код 1 — это норма («нет маршрута»).
+const WanIfaceCmd = "ip route show default 2>/dev/null; ip -6 route show default 2>/dev/null; route -n 2>/dev/null | grep '^0\\.0\\.0\\.0'"
+
+// wanDevRe — допустимое имя сетевого интерфейса (eth3, ppp0, eth2.4, nwg1…):
+// ограничение длины — IFNAMSIZ, набор символов — чтобы мусор из вывода
+// не попал в конфиг, который разбирается шеллом init-скрипта.
+var wanDevRe = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,15}$`)
+
+// ParseWanIfaces извлекает имена интерфейсов из вывода маршрутов по умолчанию.
+// Понимает оба формата: «default via 192.168.1.1 dev eth3» (ip route) и
+// «0.0.0.0 … eth3» (route -n). Порядок сохраняется — первый маршрут основной,
+// дубликаты (один интерфейс в IPv4 и IPv6) убираются, не более 4 имён.
+func ParseWanIfaces(out string) []string {
+	seen := map[string]bool{}
+	var devs []string
+	add := func(tok string) {
+		if !wanDevRe.MatchString(tok) || seen[tok] || len(devs) >= 4 {
+			return
+		}
+		seen[tok] = true
+		devs = append(devs, tok)
+	}
+	for _, ln := range strings.Split(out, "\n") {
+		f := strings.Fields(ln)
+		if len(f) == 0 || (f[0] != "default" && f[0] != "0.0.0.0") {
+			continue
+		}
+		for i := 0; i < len(f)-1; i++ {
+			if f[i] == "dev" {
+				add(f[i+1])
+			}
+		}
+		if f[0] == "0.0.0.0" {
+			add(f[len(f)-1])
+		}
+	}
+	return devs
+}
+
+// DetectWanIfaces возвращает WAN-интерфейсы роутера через пробел (маршруты
+// по умолчанию, IPv4+IPv6) или пустую строку, если определить не удалось.
+func (c *Client) DetectWanIfaces() (string, error) {
+	out, err := c.Run(WanIfaceCmd)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(ParseWanIfaces(out), " "), nil
+}
+
+// PatchISPInterface заменяет значение ISP_INTERFACE в готовом конфиге.
+// Меняется только первая строка ISP_INTERFACE=; false — если строки в конфиге нет.
+func PatchISPInterface(conf, val string) (string, bool) {
+	lines := strings.Split(conf, "\n")
+	for i, ln := range lines {
+		if strings.HasPrefix(ln, "ISP_INTERFACE=") {
+			lines[i] = "ISP_INTERFACE='" + val + "'"
+			return strings.Join(lines, "\n"), true
+		}
+	}
+	return conf, false
+}
+
+// ISPInterfaceValue возвращает текущее значение ISP_INTERFACE из конфига
+// (без кавычек) или пустую строку, если строки нет.
+func ISPInterfaceValue(conf string) string {
+	for _, ln := range strings.Split(conf, "\n") {
+		if s, ok := strings.CutPrefix(ln, "ISP_INTERFACE="); ok {
+			return strings.Trim(s, "'\"")
+		}
+	}
+	return ""
 }

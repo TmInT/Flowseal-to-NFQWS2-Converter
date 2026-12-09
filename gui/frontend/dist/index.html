@@ -95,7 +95,7 @@ textarea {
           <select id="bat" title="Файл .bat из папки zapret. Список появится после указания папки" onchange="onBatChange()"></select>
         </div>
         <div class="row">
-          <label>Интерфейс</label><input type="text" id="iface" value="eth3">
+          <label title="WAN-интерфейс роутера. Определяется автоматически при деплое и тесте по маршруту по умолчанию роутера (eth3, ppp0, eth2.4, nwg1…); поле — запасное значение, если маршрут определить не удалось">Интерфейс</label><input type="text" id="iface" value="eth3" title="Определяется автоматически при деплое и тесте по маршруту по умолчанию роутера (eth3, ppp0, eth2.4, nwg1…); здесь — запасное значение">
           <label style="min-width:90px">Game Filter</label>
           <select id="gf">
             <option value="disabled">выключен</option>

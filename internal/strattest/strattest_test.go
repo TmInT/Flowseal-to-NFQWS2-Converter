@@ -89,6 +89,7 @@ type fakeRouter struct {
 	bak      string
 	lists    map[string]string
 	running  bool
+	wan      string // что возвращает DetectWanIfaces
 	events   []string
 	failConf error  // ошибка чтения конфига (недоступный SSH)
 	failFor  string // подстрока конфига, с которым служба не стартует
@@ -126,6 +127,7 @@ func (f *fakeRouter) WriteFile(p, c string) error {
 	f.lists[p] = c
 	return nil
 }
+func (f *fakeRouter) DetectWanIfaces() (string, error) { return f.wan, nil }
 
 type errTest string
 
@@ -303,5 +305,47 @@ func TestPingBatch(t *testing.T) {
 		if !res[h].OK || res[h].MS > 50 {
 			t.Errorf("%s: %+v, want быстрый ответ", h, res[h])
 		}
+	}
+}
+
+// Дубль с захватом записываемых конфигов (проверка подстановки WAN-интерфейса).
+type captureRouter struct {
+	fakeRouter
+	confs []string
+}
+
+func (c *captureRouter) WriteConf(conf string) error {
+	c.confs = append(c.confs, conf)
+	return c.fakeRouter.WriteConf(conf)
+}
+
+// WAN-интерфейс роутера подставляется в конвертацию вместо значения поля.
+func TestRunDetectsWanInterface(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	r := &captureRouter{fakeRouter: fakeRouter{conf: "ORIGINAL CONF", lists: map[string]string{}, running: true, wan: "ppp0"}}
+	o := testOpts(t, srv.URL)
+	o.Strategies = []string{"general.bat"}
+	o.Baseline = false
+
+	rep := Run(context.Background(), r, o)
+
+	if rep.Fatal != "" {
+		t.Fatalf("fatal=%q warnings=%v", rep.Fatal, rep.Warnings)
+	}
+	if len(r.confs) != 2 { // стратегия + восстановление исходного
+		t.Fatalf("записей конфига: %d", len(r.confs))
+	}
+	if !strings.Contains(r.confs[0], "ISP_INTERFACE='ppp0'") {
+		t.Fatalf("конфиг собран не с определённым интерфейсом: %s", firstLine(r.confs[0]))
+	}
+	warned := false
+	for _, w := range rep.Warnings {
+		if strings.Contains(w, "ppp0") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("нет предупреждения о подстановке интерфейса: %v", rep.Warnings)
 	}
 }

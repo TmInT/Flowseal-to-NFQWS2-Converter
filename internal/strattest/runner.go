@@ -34,6 +34,7 @@ type Router interface {
 	Start() error                // запуск; ошибка, если служба не поднялась
 	ReadFile(path string) (string, error)
 	WriteFile(path, content string) error
+	DetectWanIfaces() (string, error) // WAN-интерфейсы (маршруты по умолчанию); "" — не определены
 }
 
 type Options struct {
@@ -261,6 +262,19 @@ func Run(ctx context.Context, r Router, o Options) *Report {
 		if err := r.WriteFile(UserList, merged); err != nil {
 			rep.Warnings = append(rep.Warnings, "Не удалось дополнить user.list на время теста: "+firstLine(err.Error()))
 		}
+	}
+
+	// WAN-интерфейс определяется по маршруту по умолчанию роутера, а не по значению
+	// из поля: конфиг с чужим интерфейсом ставит правила iptables мимо трафика,
+	// и все стратегии выглядят нерабочими (ppp0, eth2.4, nwg1 — не только eth3).
+	if wan, err := r.DetectWanIfaces(); err == nil && wan != "" {
+		if wan != o.Convert.Interface {
+			rep.Warnings = append(rep.Warnings, "WAN-интерфейс определён по маршруту по умолчанию роутера: "+wan+
+				" (в поле было "+o.Convert.Interface+" — тест идёт с "+wan+")")
+			o.Convert.Interface = wan
+		}
+	} else {
+		rep.Warnings = append(rep.Warnings, "WAN-интерфейс определить не удалось — конфиги собираются с «"+o.Convert.Interface+"»")
 	}
 
 	for _, name := range o.Strategies {
