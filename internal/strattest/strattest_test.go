@@ -84,15 +84,17 @@ func TestCheckDPI(t *testing.T) {
 
 // fakeRouter — записывающий дубль роутера.
 type fakeRouter struct {
-	mu       sync.Mutex
-	conf     string
-	bak      string
-	lists    map[string]string
-	running  bool
-	wan      string // что возвращает DetectWanIfaces
-	events   []string
-	failConf error  // ошибка чтения конфига (недоступный SSH)
-	failFor  string // подстрока конфига, с которым служба не стартует
+	mu        sync.Mutex
+	conf      string
+	bak       string
+	lists     map[string]string
+	running   bool
+	wan       string // что возвращает DetectWanIfaces
+	failStart bool   // Start возвращает ошибку (nfqws2 не поднялся)
+	failStop  bool   // Stop возвращает ошибку (нет доступа к роутеру)
+	events    []string
+	failConf  error  // ошибка чтения конфига (недоступный SSH)
+	failFor   string // подстрока конфига, с которым служба не стартует
 }
 
 func (f *fakeRouter) ev(s string) { f.mu.Lock(); f.events = append(f.events, s); f.mu.Unlock() }
@@ -117,8 +119,24 @@ func (f *fakeRouter) Restart() error {
 	f.running = true
 	return nil
 }
-func (f *fakeRouter) Stop() error  { f.ev("stop"); f.running = false; return nil }
-func (f *fakeRouter) Start() error { f.ev("start"); f.running = true; return nil }
+func (f *fakeRouter) Stop() error {
+	f.ev("stop")
+	if f.failStop {
+		f.running = true // служба продолжала работать: остановить не удалось
+		return errTest("SSH-подключение к 192.168.1.1:222: ssh: handshake failed: unable to authenticate")
+	}
+	f.running = false
+	return nil
+}
+func (f *fakeRouter) Start() error {
+	f.ev("start")
+	if f.failStart {
+		f.running = false
+		return errTest("nfqws2 daemon exited with an error")
+	}
+	f.running = true
+	return nil
+}
 func (f *fakeRouter) ReadFile(p string) (string, error) {
 	return f.lists[p], nil
 }

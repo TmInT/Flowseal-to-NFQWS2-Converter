@@ -201,6 +201,11 @@ textarea {
           <button class="danger" id="testCancelBtn" onclick="doTestCancel()" disabled title="Остановить после текущей стратегии и вернуть прежний конфиг">Остановить</button>
           <button id="testReportBtn" onclick="saveTestReport()" disabled title="Сохранить итоги в текстовый файл">Отчёт…</button>
         </div>
+        <div class="row" style="flex-wrap:wrap;border-top:1px solid var(--line);margin-top:10px;padding-top:10px">
+          <label style="min-width:90px">Диагностика</label>
+          <input type="text" id="diagurl" placeholder="сайт или домен: youtube.com, rutracker.org, https://…" style="flex:1;min-width:200px" title="Лестница DNS → TCP → TLS (SNI) → объём: что именно режет провайдер и спасёт ли стратегия. Замер выполняется дважды — без обхода и с активной стратегией">
+          <button id="diagBtn" onclick="doDiagnose()" title="Проверить ступени блокировки: DNS-подмена, блок по IP, резка по SNI, обрыв потока по объёму. На время замера без обхода nfqws2 останавливается (~20 сек) и запускается обратно">Диагностика</button>
+        </div>
         <div id="pending" class="note" style="display:none;color:var(--warn)"></div>
       </div>
     </div>
@@ -213,6 +218,7 @@ textarea {
       <div id="progtext"></div>
       <div id="badges"></div>
       <div id="testres" style="display:none"></div>
+      <div id="diagres" style="display:none"></div>
       <textarea id="out" spellcheck="false" placeholder="Здесь появится конфиг и лог операций…"></textarea>
       <div class="cardfooter"><span id="appver"></span>Developed by TmInT</div>
     </div>
@@ -361,6 +367,7 @@ function setProgress(step, total, msg) {
 window.addEventListener("DOMContentLoaded", () => {
   try { window.runtime.EventsOn("deploy:progress", d => { setProgress(d.step, d.total, d.msg); log(d.msg); }); } catch (e) {}
   try { window.runtime.EventsOn("test:progress", d => { setProgress(d.step, d.total, d.msg); log(d.msg); }); } catch (e) {}
+  try { window.runtime.EventsOn("diag:progress", d => { status(d.msg); log(d.msg); }); } catch (e) {}
   try { window.runtime.EventsOn("update:progress", d => { const m = $("updmsg"); if (m) m.textContent = d.msg; }); } catch (e) {}
   try { window.go.main.App.Version().then(v => { if (v) $("appver").textContent = v + " · "; }); } catch (e) {}
   loadSettings().then(() => { refreshBats(); checkPending(); checkUpdate(); });
@@ -466,6 +473,47 @@ async function doTest() {
   finally { testBusy(false); checkPending(); }
 }
 function doTestCancel() { try { window.go.main.App.CancelTest(); status("Остановка после текущей стратегии…"); } catch (e) {} }
+
+// Диагностика блокировки: лестница DNS → TCP → TLS (SNI) → объём.
+async function doDiagnose() {
+  const target = $("diagurl").value.trim();
+  if (!target) { status("Укажите сайт или домен для диагностики", "warn"); return; }
+  if (!confirm("Диагностика на ~20 секунд остановит nfqws2 — обход пропадёт у всей сети. Затем nfqws2 запустится обратно.\n\nПроверяется лестница DNS → TCP → TLS (SNI) → объём: без обхода и с активной стратегией.\n\nПродолжить?")) return;
+  $("diagBtn").disabled = true; $("testBtn").disabled = true;
+  $("diagres").style.display = "none"; status("Диагностика " + target + "…"); log("Диагностика " + target + "…");
+  try {
+    const rep = await window.go.main.App.DiagnoseSite(router(), target);
+    renderDiag(rep);
+    if (rep.fatal) {
+      status("Диагностика не выполнена", "err");
+      log("ДИАГНОСТИКА НЕ ВЫПОЛНЕНА: " + rep.fatal);
+    } else {
+      status("Диагностика завершена", "ok");
+      log("Диагностика " + target + ": " + rep.verdict + (rep.restored ? "" : " [nfqws2 НЕ запущен обратно!]"));
+    }
+  } catch (e) { status("Ошибка диагностики: " + e, "err"); log("ОШИБКА диагностики: " + e); }
+  finally { $("diagBtn").disabled = false; $("testBtn").disabled = false; checkPending(); }
+}
+function dst(s) {
+  if (!s || s === "—") return "<span class='dim'>—</span>";
+  const cls = s === "OK" ? "ok" : (s === "WARN" ? "warn" : "err");
+  return "<span class='badge " + cls + "'>" + esc(s) + "</span>";
+}
+function renderDiag(rep) {
+  const box = $("diagres");
+  if (rep.fatal) {
+    box.innerHTML = "<h3 style='margin:10px 0 6px'>Диагностика: " + esc(rep.target) + "</h3><div class='note' style='color:var(--warn)'>" + esc(rep.fatal) + "</div>";
+    box.style.display = ""; return;
+  }
+  let h = "<h3 style='margin:10px 0 6px'>Диагностика: " + esc(rep.target) + " <span class='dim'>(" + esc(rep.host) + ", " + rep.durationS + " с)</span></h3>";
+  h += "<table class='res'><tr><th>Ступень</th><th>Без обхода</th><th>С стратегией</th><th>Пояснение</th></tr>";
+  (rep.steps || []).forEach(s => {
+    h += "<tr><td>" + esc(s.name) + "</td><td>" + dst(s.base) + "</td><td>" + dst(s.with) + "</td><td class='dim'>" + esc(s.detail) + "</td></tr>";
+  });
+  h += "</table><div class='note' style='margin-top:6px'><b>Вердикт:</b> " + esc(rep.verdict) + "</div>";
+  if (!rep.restored) h += "<div class='note' style='color:var(--warn)'>nfqws2 не запущен обратно — нажмите «Запустить» в п. 4 или перезапустите службу.</div>";
+  box.innerHTML = h; box.style.display = "";
+}
 function baseRow(b, quic) {
   return "<tr><td>—</td><td class='name'>Без обхода (базовый замер)</td><td class='sc'>" + b.score + "</td><td>" + b.standardOk + "/" + b.standardTotal +
     "</td><td>" + b.pingOk + "</td><td class='dim'>—</td><td class='dim'>—</td><td>" + (b.dpiTotal ? b.dpiOk + "/" + b.dpiTotal + " ⌛" + b.dpiBlocked : "—") + "</td>" +
@@ -559,8 +607,11 @@ async function checkPending() {
     const box = $("pending");
     if (!j) { box.style.display = "none"; return; }
     box.style.display = "block";
-    box.innerHTML = "⚠ Предыдущий тест стратегий не завершился (с " + new Date(j.started).toLocaleString() + ") — на роутере могла остаться проверяемая стратегия. " +
-      "<a onclick='doTestRestore()' style='color:var(--accent);cursor:pointer'>Вернуть прежний конфиг</a>";
+    box.innerHTML = j.kind === "diag"
+      ? "⚠ Предыдущая диагностика не завершилась (с " + new Date(j.started).toLocaleString() + ") — nfqws2 мог остаться остановленным. " +
+        "<a onclick='doTestRestore()' style='color:var(--accent);cursor:pointer'>Запустить nfqws2 обратно</a>"
+      : "⚠ Предыдущий тест стратегий не завершился (с " + new Date(j.started).toLocaleString() + ") — на роутере могла остаться проверяемая стратегия. " +
+        "<a onclick='doTestRestore()' style='color:var(--accent);cursor:pointer'>Вернуть прежний конфиг</a>";
   } catch (e) {}
 }
 async function doTestRestore() {

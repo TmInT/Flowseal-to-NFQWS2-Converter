@@ -55,7 +55,9 @@ type UpdateInfo struct {
 // просто Available=false. Попутно подчищает остатки прошлых обновлений.
 func (a *App) CheckUpdate() UpdateInfo {
 	cur := strings.TrimSpace(strings.TrimPrefix(convert.Version(), "F2N v"))
-	cleanupStaleUpdateFiles(exeDir())
+	dir := exeDir()
+	cleanupStaleUpdateFiles(dir)
+	cleanupOldBackups(dir)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -126,8 +128,12 @@ func (a *App) DoUpdate() error {
 	if err != nil {
 		exe = filepath.Join(dir, "f2n-gui.exe")
 	}
-	// дочерний процесс независим: после выхода текущего он продолжает жить
-	if err := exec.Command(exe).Start(); err != nil {
+	// дочерний процесс независим: после выхода текущего он продолжает жить.
+	// Маркер F2N_CLEAN_OLD=1: когда новая версия стартует и проверит обновления,
+	// она удалит откаточные .old — папка не засоряется прежними версиями
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "F2N_CLEAN_OLD=1")
+	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("не удалось запустить новую версию: %w", err)
 	}
 	for _, n := range notes {
@@ -163,12 +169,28 @@ func applyUpdate(dir string, withCLI bool) []string {
 }
 
 // cleanupStaleUpdateFiles удаляет остатки прошлых обновлений и неудачных скачиваний
-// (включая оборванные .part). f2n-gui.exe.old (откат последней версии) сохраняется.
+// (включая оборванные .part). f2n-gui.exe.old (откат последней версии) сохраняется —
+// его удаляет cleanupOldBackups после успешного старта новой версии.
 func cleanupStaleUpdateFiles(dir string) {
 	for _, n := range []string{
 		"f2n-gui.exe~", "f2n.exe~", "f2n-gui.exe.new", "f2n.exe.new",
 		"f2n-gui.exe.new.part", "f2n.exe.new.part",
 	} {
+		_ = os.Remove(filepath.Join(dir, n))
+	}
+}
+
+// cleanupOldBackups удаляет откаточные .old-копии прошлой версии. Вызывается
+// только в процессе, который стартовал сразу после успешного обновления:
+// старый процесс перед exec помечает его переменной F2N_CLEAN_OLD. Если новая
+// версия запустилась — откат больше не нужен, прежние версии всегда можно
+// скачать со страницы релизов. Без маркера .old не трогается: он позволяет
+// вернуть предыдущую версию простым переименованием.
+func cleanupOldBackups(dir string) {
+	if os.Getenv("F2N_CLEAN_OLD") != "1" {
+		return
+	}
+	for _, n := range []string{"f2n-gui.exe.old", "f2n.exe.old"} {
 		_ = os.Remove(filepath.Join(dir, n))
 	}
 }

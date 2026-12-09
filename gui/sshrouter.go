@@ -40,10 +40,21 @@ func (r sshRouter) Stop() error    { return r.service("stop", false) }
 func (r sshRouter) Start() error   { return r.service("start", true) }
 
 // service: «S51nfqws2 status» всегда возвращает 0, поэтому состояние
-// определяется по ответу, а не по коду завершения.
+// определяется по ответу, а не по коду завершения. Ошибки транспорта
+// (нет соединения/доступа) не глотаются: «уже остановлена» — это ответ
+// роутера, а не отказ SSH.
 func (r sshRouter) service(action string, mustRun bool) error {
 	out, err := r.c.Service(action)
-	running, _ := r.running()
+	running, rerr := r.running()
+	if rerr != nil {
+		if err != nil {
+			return err
+		}
+		return rerr
+	}
+	if !mustRun && err != nil && running {
+		return fmt.Errorf("не удалось остановить службу (%s)", firstLine(out))
+	}
 	if mustRun && !running {
 		if err != nil {
 			return fmt.Errorf("%w", err)

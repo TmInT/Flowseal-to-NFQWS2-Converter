@@ -59,7 +59,10 @@ type Progress struct {
 }
 
 // Journal — что вернуть на место, если сессия оборвётся посреди теста.
+// Kind: "test" — конфиг и списки менялись, нужен полный откат; "diag" —
+// служба была остановлена для базового замера, достаточно запустить обратно.
 type Journal struct {
+	Kind    string            `json:"kind,omitempty"`
 	Backup  string            `json:"backup"`
 	Started time.Time         `json:"started"`
 	Conf    string            `json:"conf"`
@@ -216,7 +219,7 @@ func Run(ctx context.Context, r Router, o Options) *Report {
 		lists[p], _ = r.ReadFile(p)
 	}
 	if o.OnJournal != nil {
-		o.OnJournal(&Journal{Backup: bak, Started: rep.Started, Conf: orig, Lists: lists})
+		o.OnJournal(&Journal{Kind: "test", Backup: bak, Started: rep.Started, Conf: orig, Lists: lists})
 	}
 
 	restore := func() {

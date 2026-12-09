@@ -19,7 +19,7 @@ func TestNewerVersion(t *testing.T) {
 		want            bool
 	}{
 		{"2.0.4", "2.0.3", true},
-		{"2.1", "2.0.9", true},   // короткая версия дополняется нулями
+		{"2.1", "2.0.9", true},    // короткая версия дополняется нулями
 		{"2.0.10", "2.0.9", true}, // не строковое сравнение
 		{"2.0.3", "2.0.3", false},
 		{"2.0.2", "2.0.3", false},
@@ -108,6 +108,42 @@ func TestCleanupStaleUpdateFiles(t *testing.T) {
 		}
 	}
 	for _, n := range []string{"f2n-gui.exe", "f2n.exe", "backups-не-трогать.txt"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s удалён ошибочно", n)
+		}
+	}
+}
+
+// Откаточные .old удаляются только в процессе после успешного обновления
+// (маркер F2N_CLEAN_OLD от старого процесса перед exec); без маркера они
+// остаются для ручного отката, рабочие файлы не трогаются.
+func TestCleanupOldBackups(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("f2n-gui.exe.old")
+	write("f2n.exe.old")
+	write("f2n-gui.exe")
+	write("f2n.exe")
+
+	cleanupOldBackups(dir) // без маркера — ничего не удаляется
+	for _, n := range []string{"f2n-gui.exe.old", "f2n.exe.old", "f2n-gui.exe", "f2n.exe"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s удалён без маркера F2N_CLEAN_OLD", n)
+		}
+	}
+
+	t.Setenv("F2N_CLEAN_OLD", "1")
+	cleanupOldBackups(dir)
+	for _, n := range []string{"f2n-gui.exe.old", "f2n.exe.old"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); !os.IsNotExist(err) {
+			t.Errorf("%s не удалён после успешного обновления", n)
+		}
+	}
+	for _, n := range []string{"f2n-gui.exe", "f2n.exe"} {
 		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
 			t.Errorf("%s удалён ошибочно", n)
 		}

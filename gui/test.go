@@ -67,7 +67,9 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 		// копия конфига и списков на ПК — на случай, если бэкап на роутере пропадёт
 		dir := filepath.Join(exeDir(), "backups", time.Now().Format("20060102-150405")+"-strattest")
 		_ = os.MkdirAll(dir, 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "nfqws2.conf"), []byte(j.Conf), 0o644)
+		if j.Conf != "" {
+			_ = os.WriteFile(filepath.Join(dir, "nfqws2.conf"), []byte(j.Conf), 0o644)
+		}
 		for p, c := range j.Lists {
 			_ = os.WriteFile(filepath.Join(dir, filepath.Base(p)), []byte(c), 0o644)
 		}
@@ -100,12 +102,42 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 	return strattest.Run(context.Background(), sshRouter{a.sshClient(r)}, opts), nil
 }
 
-// CancelTest останавливает тест после текущей стратегии.
+// CancelTest останавливает тест или диагностику после текущего шага.
 func (a *App) CancelTest() {
 	if testCancel != nil {
 		close(testCancel)
 		testCancel = nil
 	}
+}
+
+// DiagnoseSite — диагностика блокировки по шагам (DNS → TCP → TLS → объём)
+// без обхода и с активной стратегией. Прогресс — событием "diag:progress".
+func (a *App) DiagnoseSite(r Router, target string) (*strattest.DiagReport, error) {
+	cancel := make(chan struct{})
+	testCancel = cancel
+	onJournal := func(j *strattest.Journal) {
+		if j == nil {
+			clearJournal()
+			return
+		}
+		if data, err := json.MarshalIndent(j, "", "  "); err == nil {
+			_ = os.WriteFile(journalPath(), data, 0o644)
+		}
+	}
+	opts := strattest.DiagOptions{
+		Target:    target,
+		Cancel:    cancel,
+		OnJournal: onJournal,
+	}
+	if a.ctx != nil {
+		opts.Progress = func(p strattest.Progress) {
+			runtime.EventsEmit(a.ctx, "diag:progress", map[string]interface{}{
+				"step": p.Step, "total": p.Total, "msg": p.Msg,
+			})
+		}
+	}
+	defer func() { testCancel = nil }()
+	return strattest.Diagnose(context.Background(), sshRouter{a.sshClient(r)}, opts), nil
 }
 
 // TestRestore возвращает конфиг и списки на место после прерванного теста.
@@ -119,6 +151,14 @@ func (a *App) TestRestore(r Router) (string, error) {
 	}
 	c := a.sshClient(r)
 	rt := sshRouter{c}
+	if j.Kind == "diag" {
+		// диагностика конфиг не меняла — nfqws2 нужно просто запустить обратно
+		if err := rt.Start(); err != nil {
+			return "", fmt.Errorf("nfqws2 не поднялся: %w", err)
+		}
+		clearJournal()
+		return "nfqws2 запущен обратно после прерванной диагностики", nil
+	}
 	// конфиг — из бэкапа на роутере; локальная копия — запасной вариант
 	if _, err := c.Run("cp " + j.Backup + " " + sshctl.ConfPath); err != nil {
 		if j.Conf == "" {
