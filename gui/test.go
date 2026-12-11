@@ -77,9 +77,13 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 			_ = os.WriteFile(journalPath(), data, 0o644)
 		}
 	}
+	iface := strings.TrimSpace(req.Iface)
+	if iface == "" {
+		iface = "eth3" // пустое поле = авто; до определения на роутере нужен запасной
+	}
 	opts := strattest.Options{
 		Convert: convert.Options{
-			FlowsealDir: req.Dir, Interface: req.Iface, Policy: req.Policy, GameFilter: strings.ToLower(req.GF),
+			FlowsealDir: req.Dir, Interface: iface, Policy: req.Policy, GameFilter: strings.ToLower(req.GF),
 			SourceVer: "", // в папке может быть только одна версия — определяется по батнику
 			YoutubeWS: strings.ToLower(req.YTWS),
 		},

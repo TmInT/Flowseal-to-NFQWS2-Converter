@@ -52,11 +52,18 @@ func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
 			bat = filepath.Join(o.Dir, bat)
 		}
 	}
+	iface := strings.TrimSpace(o.Iface)
+	if iface == "" {
+		// пустое поле «Интерфейс» = авто: на деплое значение подменит
+		// определённый по роутеру; здесь же (конвертация/экспорт без SSH)
+		// нужен валидный запасной, чтобы конфиг не получил ISP_INTERFACE=''
+		iface = "eth3"
+	}
 	return convert.Options{
 		FlowsealDir: o.Dir,
 		BatFile:     bat,
 		OutputDir:   outDir,
-		Interface:   o.Iface,
+		Interface:   iface,
 		Policy:      o.Policy,
 		GameFilter:  strings.ToLower(o.GF),
 		SourceVer:   o.Zapret,

@@ -45,3 +45,19 @@ func TestListBatsSkipsService(t *testing.T) {
 		t.Errorf("ListBats = %v", got)
 	}
 }
+
+// Пустое поле «Интерфейс» — это «авто»: для конвертации/экспорта без роутера
+// подставляется запасной eth3 (на деплое значение заменит определённый
+// по маршруту роутера). Пробелы по краям убираются.
+func TestIfaceFallback(t *testing.T) {
+	a := NewApp()
+	if o := a.toOpts(ConvertOpts{Dir: "../testdata/flowseal", GF: "disabled"}, "out"); o.Interface != "eth3" {
+		t.Fatalf("пустой iface = %q, нужен запасной eth3", o.Interface)
+	}
+	if o := a.toOpts(ConvertOpts{Iface: "  ppp0 ", GF: "disabled"}, "out"); o.Interface != "ppp0" {
+		t.Fatalf("iface не обрезан: %q", o.Interface)
+	}
+	if o := a.toOpts(ConvertOpts{Iface: "eth2.4", GF: "disabled"}, "out"); o.Interface != "eth2.4" {
+		t.Fatalf("явно заданный iface потерян: %q", o.Interface)
+	}
+}

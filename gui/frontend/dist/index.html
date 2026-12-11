@@ -95,7 +95,7 @@ textarea {
           <select id="bat" title="Файл .bat из папки zapret. Список появится после указания папки" onchange="onBatChange()"></select>
         </div>
         <div class="row">
-          <label title="WAN-интерфейс роутера. Определяется автоматически при деплое и тесте по маршруту по умолчанию роутера (eth3, ppp0, eth2.4, nwg1…); поле — запасное значение, если маршрут определить не удалось">Интерфейс</label><input type="text" id="iface" value="eth3" title="Определяется автоматически при деплое и тесте по маршруту по умолчанию роутера (eth3, ppp0, eth2.4, nwg1…); здесь — запасное значение">
+          <label title="WAN-интерфейс роутера. Определяется автоматически при деплое и тесте по маршруту по умолчанию роутера (eth3, ppp0, eth2.4, nwg1…); поле — запасное значение, если маршрут определить не удалось">Интерфейс</label><input type="text" id="iface" placeholder="Определится автоматически" title="Пусто - интерфейс определится сам при установке/тест. Заполните вручную, только если хотите зафиксировать конкретный интерфейс">
           <label style="min-width:90px">Game Filter</label>
           <select id="gf">
             <option value="disabled">выключен</option>
@@ -271,6 +271,9 @@ async function loadSettings() {
     const raw = await window.go.main.App.LoadSettings();
     if (raw) settings = JSON.parse(raw);
   } catch (e) {}
+  // «eth3» в поле раньше был шаблонным дефолтом, а не определённым интерфейсом:
+  // старое сохранённое значение сбрасываем в «авто» (пустое поле)
+  if (settings.iface === "eth3") settings.iface = "";
   const map = { iface: "iface", gf: "gf", policy: "policy",
                 host: "host", port: "port", user: "user",
                 zapret: "zapret", ytws: "ytws" };
