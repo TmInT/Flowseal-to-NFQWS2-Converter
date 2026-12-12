@@ -64,6 +64,9 @@ textarea {
 .st.OK { color: var(--ok); } .st.ERROR, .st.SSL { color: var(--err); } .st.BLOCKED { color: var(--warn); }
 .dim { color: var(--dim); }
 .sc { font-weight: 600; font-size: 13px; white-space: nowrap; }
+/* скрыть встроенный «глазик» Chromium: он пропадает при потере фокуса поля —
+   вместо него постоянная кнопка #passview */
+input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: none; }
 /* диалог обновления */
 #updwrap { position: fixed; inset: 0; background: rgba(10,12,16,.6); z-index: 60;
   display: none; align-items: center; justify-content: center; }
@@ -132,6 +135,7 @@ textarea {
         <div class="row">
           <label>Логин</label><input type="text" id="user" value="root">
           <label style="min-width:70px">Пароль SSH</label><input type="password" id="pass">
+          <button id="passview" style="flex:none;min-width:34px;padding:7px 6px" onclick="togglePass()" title="Показать/скрыть пароль">👁</button>
         </div>
         <div class="row">
           <button id="checkBtn" onclick="doCheck()" title="Проверить SSH-доступ, наличие конфига и статус службы">Проверить</button>
@@ -625,6 +629,13 @@ async function doTestRestore() {
 
 // ---- проверка обновлений ----
 let updInfo = null;
+// показ/скрытие пароля SSH: постоянная кнопка вместо встроенного «глазика»
+// Chromium, который пропадает при потере фокуса поля
+function togglePass() {
+  const p = $("pass");
+  p.type = p.type === "password" ? "text" : "password";
+  $("passview").style.opacity = p.type === "text" ? "1" : "";
+}
 // при старте: сравнить версию с последним релизом GitHub; тихо, если сети нет
 async function checkUpdate() {
   try {
