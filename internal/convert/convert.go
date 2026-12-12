@@ -33,12 +33,14 @@ type Result struct {
 	Infos     []string
 	SourceVer int    // 1 или 2 — определённая версия Zapret
 	Source    string // подпись источника для REPORT.md
+
+	ipIdNoted bool // Info про ip_id=zero уже выдана (одна на конвертацию)
 }
 
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v2.0.9"
+var toolVersion = "F2N v2.1.0"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }

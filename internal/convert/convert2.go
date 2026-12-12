@@ -220,6 +220,17 @@ func runV2(opts Options, res *Result) (*Result, error) {
 							sp.p.Index, sp.p.Name, fn))
 					continue
 				}
+				// ip_id=zero: ядро Linux в raw-пакетах с id=0 подставляет сгенерированный
+				// идентификатор (net/ipv4/raw.c), т.е. ноль до провода не доходит.
+				// Flowseal (обсуждение #19421) рекомендует ip_id=rnd или seq:ip_id_conn.
+				if strings.Contains(val, "ip_id=zero") && !res.ipIdNoted {
+					res.ipIdNoted = true
+					res.Infos = append(res.Infos,
+						"ip_id=zero в этой стратегии на Linux-роутере не доходит до провода как ноль: "+
+							"ядро подменяет нулевой IP ID сгенерированным (проверено рантаймом). "+
+							"Flowseal рекомендует заменить на ip_id=rnd или ip_id=seq:ip_id_conn — "+
+							"при проблемах с этим сайтом отредактируйте свою копию .bat")
+				}
 				// блобы инстанса: если имя неизвестно и не встроенное — инстанс выбрасывается
 				// (nfqws2 при старте не находит глобаль и не поднимется)
 				if bn, ok := unresolvedBlob(val, blobFiles, blobs, inlineNames); !ok {

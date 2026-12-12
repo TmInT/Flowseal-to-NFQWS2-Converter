@@ -86,7 +86,12 @@ var youtubeWSModes = map[string]string{
 	"ws-disorder2": "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero",
 }
 
-const youtubeWSBase = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all " +
+// --filter-l3=ipv4: на Linux-роутере wssize-цепочка на IPv6-соединениях googlevideo
+// рвёт поток (RESET на TLS; живой эксперимент на KN-1011, 2026-12-12: с
+// --filter-l3=ipv4 поток 2.6 МБ/с, без него — соединение сброшено; тот же приём
+// в рабочих стратегиях alekskomp, issue #2 / обсуждение Flowseal #19421).
+// IPv6 googlevideo уходит в соседний профиль с multisplit — там проходит.
+const youtubeWSBase = "--name=GooglevideoWS --filter-tcp=443 --filter-l3=ipv4 --hostlist-domains=googlevideo.com --payload=all " +
 	"--in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate " +
 	"--in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello "
 
