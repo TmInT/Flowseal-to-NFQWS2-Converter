@@ -57,6 +57,12 @@ f2n <папка-flowseal> <профиль.bat> [-o каталог] [-iface eth3]
 - `-ytws disabled|ws-fake|ws-disorder|ws-disorder2` — режим «YouTube WS» (только
   Zapret 2.0; по умолчанию `ws-disorder`, как в service.bat Flowseal): профиль
   GooglevideoWS с wssize для загрузки видео — чинит подвисания ценой части скорости.
+  Масштаб окна — `wsize=1:scale=6` вместо `scale=1` у Flowseal: на роутере ACKи клиента
+  перестают попадать в nfqws2, как только соединение уходит в сетевой ускоритель
+  (Keenetic ppe) или выходит за окно перехвата, и с `scale=1` googlevideo режется
+  до ~45 КБ/с. Если YouTube и без WS грузится на полной скорости — ставьте `disabled`.
+- `-ytws-exact` — wssize-профиль дословно как у Flowseal (`wsize=1:scale=1`); требует
+  выключенного ускорителя роутера (`no ppe`) и полного перехвата ACK.
 - `-dry-run` — показать конфиг в stdout, ничего не писать.
 - `-strict` — любое предупреждение = ошибка.
 

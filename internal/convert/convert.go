@@ -20,9 +20,12 @@ type Options struct {
 	Policy      string
 	GameFilter  string // disabled|tcp|udp|all
 	SourceVer   string // версия Zapret в папке: "1" (winws.exe) | "2" (winws2.exe); "" — определить по батнику
-	YoutubeWS   string // только для Zapret 2.0: disabled|ws-fake|ws-disorder|ws-disorder2 ("" = ws-disorder)
-	Strict      bool
-	DryRun      bool
+	YoutubeWS   string // только для Zapret 2.0: disabled|ws-fake|ws-disorder|ws-disorder2 ("" = ws-disorder, как у Flowseal)
+	// YoutubeWSExact — wssize-профиль с параметрами Flowseal дословно (wsize=1:scale=1)
+	// вместо устойчивого к ускорителю роутера scale=6. Действует при YoutubeWS != disabled.
+	YoutubeWSExact bool
+	Strict         bool
+	DryRun         bool
 }
 
 // Result of a conversion.
@@ -38,7 +41,7 @@ type Result struct {
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v2.0.10"
+var toolVersion = "F2N v2.1.0"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }
@@ -507,8 +510,37 @@ func buildReport(opts Options, res *Result) string {
 	fmt.Fprintf(&b, "# Отчёт конвертации %s → nfqws2\n\n", filepath.Base(opts.BatFile))
 	fmt.Fprintf(&b, "Инструмент: %s · Источник: `%s` · Версия Zapret: %s · GameFilter: %s · Интерфейс: %s\n\n",
 		toolVersion, opts.BatFile, res.Source, opts.GameFilter, opts.Interface)
-	if res.SourceVer == 2 && opts.YoutubeWS != "disabled" {
-		fmt.Fprintf(&b, "Режим YouTube WS: %s (профиль GooglevideoWS: wssize + действие режима; требует --ipcache-hostname)\n\n", ytwsLabel(opts.YoutubeWS))
+	if res.SourceVer == 2 {
+		ytws := opts.YoutubeWS
+		if ytws == "" {
+			ytws = "ws-disorder"
+		}
+		switch {
+		case ytws == "disabled":
+			b.WriteString("YouTube WS: **выключен** — googlevideo обрабатывает общий профиль стратегии, скорость не ограничивается. " +
+				"Если видео на YouTube грузится медленно или не проигрывается — включите WS (флаг `-ytws <режим>` / поле «YouTube WS» в GUI): " +
+				"у Flowseal он включён по умолчанию именно для этого.\n\n")
+		case opts.YoutubeWSExact:
+			fmt.Fprintf(&b, "Режим YouTube WS: %s — профиль GooglevideoWS с параметрами Flowseal **дословно** (`wsize=1:scale=1`)\n\n", ytwsLabel(ytws))
+			b.WriteString("> **Требования точного режима.** С `scale=1` скрипт `wssize_compensate` обязан переписывать окно " +
+				"в **каждом** ACK клиента за всё время соединения. Для этого нужно: (1) чтобы соединение не уходило в ускоритель роутера " +
+				"(на Keenetic выключите сетевой ускоритель в CLI: `no ppe` и `system configuration save`); (2) чтобы ACK не выпадали из очереди — " +
+				"без ограничения `connbytes` для TCP (в nfqws2-keenetic окно задают `MAX_PKT_OUT_TCP` в init-скрипте). " +
+				"Иначе через ~0.5 с после рукопожатия сервер видит окно в 128 раз меньше реального и googlevideo режется до ~45 КБ/с " +
+				"(измерено на Keenetic Giga KN-1011). Без этих условий используйте обычный режим (`scale=6`).\n\n")
+		default:
+			fmt.Fprintf(&b, "Режим YouTube WS: %s — профиль GooglevideoWS (wssize + действие режима; требует --ipcache-hostname), включён по умолчанию — как в service.bat Flowseal 2.0\n\n", ytwsLabel(ytws))
+			b.WriteString("> **Скорость.** У Flowseal WS включён по умолчанию как размен «зато работает»: загрузка видео идёт медленнее, " +
+				"а первый запрос к каждому новому IP googlevideo сбрасывается (так задумано в Flowseal; браузер повторяет его сам). " +
+				"Если на вашем провайдере YouTube и без WS грузится на полной скорости — выключите его (флаг `-ytws disabled` / " +
+				"поле «YouTube WS» в GUI): скорость вырастет в разы.\n\n" +
+				"> **Окно wssize: `wsize=1:scale=6` вместо `scale=1` у Flowseal** (типовые параметры wssize из мануала zapret2). " +
+				"С `scale=1` скрипт `wssize_compensate` должен переписывать окно в каждом ACK клиента за всё время соединения. " +
+				"На роутере ACKи перестают попадать в nfqws2, как только соединение уходит в сетевой ускоритель (Keenetic: " +
+				"через ~0.5 с после рукопожатия) или выходит за окно перехвата `connbytes`, — и сервер видит окно в 128 раз меньше " +
+				"реального: googlevideo режется до ~45 КБ/с (измерено на Keenetic Giga KN-1011). С `scale=6` профиль от этого " +
+				"не зависит: сервер видит четверть реального окна клиента. Дословно как у Flowseal — флаг `-ytws-exact` (см. требования там).\n\n")
+		}
 	}
 
 	b.WriteString("## Профили\n\n| # | Профиль | Слот |\n|---|---|---|\n")

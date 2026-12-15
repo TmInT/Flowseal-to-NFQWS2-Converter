@@ -73,11 +73,17 @@ func runV2(opts Options, res *Result) (*Result, error) {
 	if ytws == "" {
 		ytws = "ws-disorder" // режим по умолчанию Flowseal 2.0
 	}
-	if ytws != "disabled" {
-		res.Infos = append(res.Infos, "YouTube WS: "+ytwsLabel(ytws)+" — добавлен профиль GooglevideoWS (wssize) и --ipcache-hostname")
+	switch {
+	case ytws == "disabled":
+		res.Infos = append(res.Infos, "YouTube WS: выключен — googlevideo обрабатывает общий профиль стратегии, скорость не ограничивается; если видео грузится медленно, включите режим (-ytws ws-disorder)")
+	case opts.YoutubeWSExact:
+		res.Infos = append(res.Infos, "YouTube WS: "+ytwsLabel(ytws)+" — профиль GooglevideoWS с параметрами Flowseal дословно (wsize=1:scale=1)")
+		res.Infos = append(res.Infos, "YouTube WS (точный режим): требует выключенного ускорителя роутера (Keenetic: no ppe) и полного перехвата ACK, иначе googlevideo режется до ~45 КБ/с")
+	default:
+		res.Infos = append(res.Infos, "YouTube WS: "+ytwsLabel(ytws)+" — профиль GooglevideoWS с wssize wsize=1:scale=6 (вместо scale=1 у Flowseal: на роутере так профиль не режется ускорителем Keenetic и окном перехвата) и --ipcache-hostname; для полной скорости при мягком провайдере — -ytws disabled")
 	}
 
-	parsed, err := flowseal.ParseBatV2(opts.BatFile, gameTCP, gameUDP, ytws)
+	parsed, err := flowseal.ParseBatV2Scale(opts.BatFile, gameTCP, gameUDP, ytws, opts.YoutubeWSExact)
 	if err != nil {
 		return nil, err
 	}

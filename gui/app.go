@@ -41,7 +41,10 @@ type ConvertOpts struct {
 	GF     string `json:"gf"`
 	Zapret string `json:"zapret"` // "1" | "2" | "" (определить по батнику)
 	YTWS   string `json:"ytws"`   // YouTube WS для Zapret 2.0: disabled|ws-fake|ws-disorder|ws-disorder2
-	Strict bool   `json:"strict"`
+	// YTWSExact — wssize-профиль дословно как у Flowseal (wsize=1:scale=1); на роутере
+	// требует выключенного ускорителя и полного перехвата ACK. Действует при YTWS != disabled.
+	YTWSExact bool `json:"ytwsexact"`
+	Strict    bool `json:"strict"`
 }
 
 func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
@@ -60,15 +63,16 @@ func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
 		iface = "eth3"
 	}
 	return convert.Options{
-		FlowsealDir: o.Dir,
-		BatFile:     bat,
-		OutputDir:   outDir,
-		Interface:   iface,
-		Policy:      o.Policy,
-		GameFilter:  strings.ToLower(o.GF),
-		SourceVer:   o.Zapret,
-		YoutubeWS:   strings.ToLower(o.YTWS),
-		Strict:      o.Strict,
+		FlowsealDir:    o.Dir,
+		BatFile:        bat,
+		OutputDir:      outDir,
+		Interface:      iface,
+		Policy:         o.Policy,
+		GameFilter:     strings.ToLower(o.GF),
+		SourceVer:      o.Zapret,
+		YoutubeWS:      strings.ToLower(o.YTWS),
+		YoutubeWSExact: o.YTWSExact && strings.ToLower(o.YTWS) != "disabled",
+		Strict:         o.Strict,
 	}
 }
 

@@ -12,9 +12,10 @@ import (
 
 var updateGolden2 = flag.Bool("update2", false, "перезаписать testdata/golden2 текущим результатом конвертации")
 
-// TestGolden2 — byte-точные goldens для пресетов Flowseal 2.0 (testdata/flowseal2).
-// Режимы по умолчанию: GameFilter disabled, YouTube WS ws-disorder (как в service.bat
-// Flowseal 2.0). Перегенерация:
+// TestGolden2 — byte-точные goldens для пресетов Flowseal 2.0 (testdata/flowseal2),
+// режимы по умолчанию: GameFilter disabled, YouTube WS ws-disorder (как в service.bat
+// Flowseal 2.0; масштаб окна scale=6 — устойчив к ускорителю роутера). Выход с явно
+// выключенным WS зафиксирован отдельно в TestGolden2WSOff. Перегенерация:
 //
 //	go test -run TestGolden2 -update2 .
 func TestGolden2(t *testing.T) {
@@ -36,7 +37,6 @@ func TestGolden2(t *testing.T) {
 				Policy:      "nfqws",
 				GameFilter:  "disabled",
 				SourceVer:   "2",
-				YoutubeWS:   "ws-disorder",
 			}
 			res, err := convert.Run(opts)
 			if err != nil {
@@ -74,5 +74,45 @@ func TestGolden2(t *testing.T) {
 				t.Fatalf("output differs in length: want %d lines, got %d", len(wantLines), len(gotLines))
 			}
 		})
+	}
+}
+
+// TestGolden2WSOff — выход с явно выключенным YouTube WS (`-ytws disabled`) для
+// эталонной стратегии: без профиля GooglevideoWS и --ipcache-hostname; остальное
+// совпадает с golden2, где WS включён по умолчанию.
+// Перегенерация: go test -run TestGolden2WSOff -update2 .
+func TestGolden2WSOff(t *testing.T) {
+	golden := filepath.Join(`testdata`, `golden2-wsoff`, `general (ALT13).conf`)
+	res, err := convert.Run(convert.Options{
+		FlowsealDir: `testdata/flowseal2`,
+		BatFile:     `testdata/flowseal2/general (ALT13).bat`,
+		Interface:   "eth3",
+		Policy:      "nfqws",
+		GameFilter:  "disabled",
+		SourceVer:   "2",
+		YoutubeWS:   "disabled",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Conf, "wssize") || strings.Contains(res.Conf, "--ipcache-hostname") {
+		t.Fatalf("при disabled в конфиге есть профиль YouTube WS")
+	}
+	if *updateGolden2 {
+		if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(golden, []byte(res.Conf), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalize := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+	if got := normalize(res.Conf); got != normalize(string(want)) {
+		t.Fatal("выход с YouTube WS disabled отличается от testdata/golden2-wsoff")
 	}
 }

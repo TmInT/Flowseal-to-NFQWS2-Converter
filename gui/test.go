@@ -22,7 +22,8 @@ type TestRequest struct {
 	Iface      string   `json:"iface"`
 	Policy     string   `json:"policy"`
 	GF         string   `json:"gf"`
-	YTWS       string   `json:"ytws"` // YouTube WS (Zapret 2.0); для 1.x игнорируется
+	YTWS       string   `json:"ytws"`      // YouTube WS (Zapret 2.0); для 1.x игнорируется
+	YTWSExact  bool     `json:"ytwsexact"` // wssize-профиль дословно как у Flowseal (wsize=1:scale=1)
 	Strategies []string `json:"strategies"`
 	Baseline   bool     `json:"baseline"`
 	DPI        bool     `json:"dpi"`
@@ -84,8 +85,9 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 	opts := strattest.Options{
 		Convert: convert.Options{
 			FlowsealDir: req.Dir, Interface: iface, Policy: req.Policy, GameFilter: strings.ToLower(req.GF),
-			SourceVer: "", // в папке может быть только одна версия — определяется по батнику
-			YoutubeWS: strings.ToLower(req.YTWS),
+			SourceVer:      "", // в папке может быть только одна версия — определяется по батнику
+			YoutubeWS:      strings.ToLower(req.YTWS),
+			YoutubeWSExact: req.YTWSExact && strings.ToLower(req.YTWS) != "disabled",
 		},
 		Strategies: req.Strategies,
 		Baseline:   req.Baseline,

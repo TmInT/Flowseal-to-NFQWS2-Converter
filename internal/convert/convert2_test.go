@@ -3,6 +3,8 @@ package convert
 import (
 	"strings"
 	"testing"
+
+	lua "github.com/yuin/gopher-lua"
 )
 
 // Все 24 пресета Flowseal 2.0 конвертируются без предупреждений — ничего не теряется.
@@ -44,12 +46,14 @@ func TestAllPresetsV2WithoutLoss(t *testing.T) {
 	}
 }
 
-// Раскладка ALT11 2.0 по слотам и свёртывание IP TLS в IPSET.
+// Раскладка ALT11 2.0 по слотам и свёртывание IP TLS в IPSET. YouTube WS задан явно
+// (то же значение, что и по умолчанию) — так в CUSTOM есть и профиль GooglevideoWS.
 func TestV2SlotsALT11(t *testing.T) {
 	res, err := Run(Options{
 		FlowsealDir: `../../testdata/flowseal2`,
 		BatFile:     `../../testdata/flowseal2/general (ALT11).bat`,
 		Interface:   "eth3", Policy: "nfqws", GameFilter: "disabled", SourceVer: "2",
+		YoutubeWS: "ws-disorder",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +67,7 @@ func TestV2SlotsALT11(t *testing.T) {
 		{"NFQWS_ARGS_UDP", "--payload=discord_ip_discovery,stun"},
 		{"NFQWS_ARGS_IPSET", "--ipset=/opt/etc/nfqws2/lists/ipset.list"},
 		{"NFQWS_ARGS_CUSTOM", "--hostlist-domains=googlevideo.com"},
-		{"NFQWS_ARGS_CUSTOM", "--lua-desync=wssize:wsize=1:scale=1"},
+		{"NFQWS_ARGS_CUSTOM", "--lua-desync=wssize:wsize=1:scale=6"},
 		{"NFQWS_ARGS_CUSTOM", "--in-range=-s1"},
 		{"NFQWS_ARGS_CUSTOM", "--in-range=x"},
 		{"NFQWS_BASE_ARGS", "--ipcache-hostname=1"},
@@ -161,6 +165,107 @@ func TestV2YTWSDisabled(t *testing.T) {
 	}
 	if strings.Contains(res.Conf, "--ipcache-hostname") {
 		t.Errorf("disabled: в конфиге есть ipcache-hostname")
+	}
+	report := buildReport(Options{BatFile: "x.bat", GameFilter: "disabled", Interface: "eth3", YoutubeWS: "disabled"}, res)
+	if !strings.Contains(report, "YouTube WS: **выключен**") {
+		t.Errorf("в REPORT нет пометки о выключенном YouTube WS")
+	}
+	joined := strings.Join(res.Infos, "\n")
+	if !strings.Contains(joined, "YouTube WS: выключен") {
+		t.Errorf("нет Info о выключенном YouTube WS: %q", joined)
+	}
+}
+
+// По умолчанию (пустой режим) YouTube WS включён, как в service.bat Flowseal 2.0:
+// ws-disorder, профиль GooglevideoWS с масштабом окна scale=6.
+func TestV2YTWSDefaultIsFlowseal(t *testing.T) {
+	opts := Options{
+		FlowsealDir: `../../testdata/flowseal2`,
+		BatFile:     `../../testdata/flowseal2/general (ALT11).bat`,
+		Interface:   "eth3", Policy: "nfqws", GameFilter: "disabled", SourceVer: "2",
+	}
+	res, err := Run(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit, err := Run(Options{
+		FlowsealDir: opts.FlowsealDir, BatFile: opts.BatFile, Interface: opts.Interface, Policy: opts.Policy,
+		GameFilter: opts.GameFilter, SourceVer: opts.SourceVer, YoutubeWS: "ws-disorder",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Conf != explicit.Conf {
+		t.Errorf("выход по умолчанию отличается от явного ws-disorder")
+	}
+	custom := section(res.Conf, "NFQWS_ARGS_CUSTOM")
+	for _, sub := range []string{"--hostlist-domains=googlevideo.com", "--lua-desync=wssize:wsize=1:scale=6", "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"} {
+		if !strings.Contains(custom, sub) {
+			t.Errorf("по умолчанию в CUSTOM нет %q", sub)
+		}
+	}
+	if !strings.Contains(res.Conf, "--ipcache-hostname=1") {
+		t.Errorf("по умолчанию нет --ipcache-hostname")
+	}
+	report := buildReport(opts, res)
+	if !strings.Contains(report, "включён по умолчанию") || !strings.Contains(report, "wsize=1:scale=6") {
+		t.Errorf("в REPORT нет пояснения про включённый по умолчанию YouTube WS со scale=6")
+	}
+	joined := strings.Join(res.Infos, "\n")
+	if !strings.Contains(joined, "YouTube WS: ws-disorder") || !strings.Contains(joined, "scale=6") {
+		t.Errorf("нет Info о YouTube WS по умолчанию: %q", joined)
+	}
+}
+
+// Включённый режим WS: масштаб окна scale=6 (устойчив к ускорителю роутера и окну
+// перехвата connbytes), а не scale=1 у Flowseal; exact — дословно scale=1.
+func TestV2YTWSWindowScale(t *testing.T) {
+	for _, c := range []struct {
+		exact        bool
+		want, unwant string
+	}{
+		{false, "--lua-desync=wssize:wsize=1:scale=6", "--lua-desync=wssize:wsize=1:scale=1"},
+		{true, "--lua-desync=wssize:wsize=1:scale=1", "--lua-desync=wssize:wsize=1:scale=6"},
+	} {
+		opts := Options{
+			FlowsealDir: `../../testdata/flowseal2`,
+			BatFile:     `../../testdata/flowseal2/general (ALT11).bat`,
+			Interface:   "eth3", Policy: "nfqws", GameFilter: "disabled", SourceVer: "2",
+			YoutubeWS: "ws-disorder", YoutubeWSExact: c.exact,
+		}
+		res, err := Run(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		custom := section(res.Conf, "NFQWS_ARGS_CUSTOM")
+		if !strings.Contains(custom, c.want) || strings.Contains(custom, c.unwant) {
+			t.Errorf("exact=%v: CUSTOM должен содержать %q и не содержать %q: %q", c.exact, c.want, c.unwant, custom)
+		}
+		// остальной профиль GooglevideoWS не зависит от масштаба
+		for _, sub := range []string{"--lua-desync=wssize_first_retry", "--lua-desync=wssize_compensate",
+			"--in-range=-s1", "--in-range=x", "--hostlist-domains=googlevideo.com"} {
+			if !strings.Contains(custom, sub) {
+				t.Errorf("exact=%v: в CUSTOM нет %q", c.exact, sub)
+			}
+		}
+		if !strings.Contains(res.Conf, "--ipcache-hostname=1") {
+			t.Errorf("exact=%v: нет --ipcache-hostname", c.exact)
+		}
+		// и экземпляры профиля резолвятся в Lua (wssize — штатная функция zapret2)
+		v := newLuaVM(t)
+		for _, l := range v.loadConf(res.Conf) {
+			if _, ok := v.L.GetGlobal(v.fn(l)).(*lua.LFunction); !ok {
+				t.Errorf("exact=%v: неизвестная функция %s", c.exact, v.fn(l))
+			}
+		}
+		report := buildReport(opts, res)
+		if c.exact {
+			if !strings.Contains(report, "no ppe") {
+				t.Errorf("в REPORT точного режима нет требования no ppe")
+			}
+		} else if !strings.Contains(report, "wsize=1:scale=6") {
+			t.Errorf("в REPORT нет пояснения про scale=6")
+		}
 	}
 }
 

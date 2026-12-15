@@ -34,13 +34,17 @@ const usage = `f2n — конвертер профилей Flowseal (zapret-disc
   -policy имя    имя политики Keenetic (по умолчанию nfqws)
   -gf режим      Game Filter: disabled|tcp|udp|all (по умолчанию disabled)
   -zapret N      версия Zapret в папке: 1 (winws.exe) | 2 (winws2.exe); по умолчанию определяется по батнику
-  -ytws режим    YouTube WS (Zapret 2.0): disabled|ws-fake|ws-disorder|ws-disorder2 (по умолчанию ws-disorder)
+  -ytws режим    YouTube WS (Zapret 2.0): disabled|ws-fake|ws-disorder|ws-disorder2 (по умолчанию ws-disorder,
+                 как в Flowseal: надёжнее для загрузки видео, но медленнее; -ytws disabled — полная скорость,
+                 если провайдер и так не замедляет YouTube)
+  -ytws-exact    wssize-профиль с параметрами Flowseal дословно (wsize=1:scale=1) вместо scale=6. Требует
+                 выключенного ускорителя роутера (Keenetic: no ppe) и полного перехвата ACK, иначе googlevideo ~45 КБ/с
   -strict        считать любое предупреждение ошибкой
   -dry-run       только показать конфиг, ничего не писать
 
-SSH (Entware, порт 22):
+SSH (Entware, порт 222):
   -ssh-host IP   адрес роутера (по умолчанию 192.168.1.1)
-  -ssh-port N    порт SSH (по умолчанию 22)
+  -ssh-port N    порт SSH (по умолчанию 222; также переменная F2N_SSH_PORT)
   -ssh-user      пользователь (по умолчанию root)
   -ssh-pass      пароль (иначе будет запрошен)
   -ssh-status    статус службы (S51nfqws2 status + iptables)
@@ -54,13 +58,13 @@ func main() {
 	var pos []string
 	out, iface, policy, gf := "converted", "eth3", "nfqws", "disabled"
 	sourceVer, ytws := "", ""
-	strict, dryRun, sshDeploy, checkOnly := false, false, false, false
+	strict, dryRun, sshDeploy, checkOnly, ytwsExact := false, false, false, false, false
 	sshMode := ""
 	sshHost, sshUser, sshPass := "192.168.1.1", "root", ""
-	sshPort := 222
+	sshPort, sshPortFlag := 222, ""
 
 	boolFlags := map[string]*bool{
-		"-strict": &strict, "-dry-run": &dryRun,
+		"-strict": &strict, "-dry-run": &dryRun, "-ytws-exact": &ytwsExact,
 		"-ssh-status": new(bool), "-ssh-restart": new(bool), "-ssh-log": new(bool),
 		"-ssh-deploy": &sshDeploy, "-deploy-check": &checkOnly, "-deploy": &sshDeploy,
 	}
@@ -68,7 +72,7 @@ func main() {
 		"-o": &out, "-iface": &iface, "-policy": &policy, "-gf": &gf,
 		"-zapret": &sourceVer, "-ytws": &ytws,
 		"-ssh-host": &sshHost, "-ssh-user": &sshUser, "-ssh-pass": &sshPass,
-		"-ssh-mode": &sshMode,
+		"-ssh-mode": &sshMode, "-ssh-port": &sshPortFlag,
 	}
 
 	argv := os.Args[1:]
@@ -123,6 +127,23 @@ func main() {
 		os.Exit(2)
 	}
 	ytws = strings.ToLower(ytws)
+	// -ssh-port раньше был описан в usage, но не разбирался (значение попадало в позиционные
+	// аргументы и ломало запуск) — теперь это обычный флаг со значением
+	if sshPortFlag != "" {
+		p, err := strconv.Atoi(sshPortFlag)
+		if err != nil || p < 1 || p > 65535 {
+			fmt.Fprintf(os.Stderr, "f2n: -ssh-port должен быть числом 1-65535\n")
+			os.Exit(2)
+		}
+		sshPort = p
+	}
+	if ytwsExact && ytws == "" {
+		ytws = "ws-disorder" // дословный режим имеет смысл только вместе с режимом WS
+	}
+	if ytwsExact && ytws == "disabled" {
+		fmt.Fprintf(os.Stderr, "f2n: -ytws-exact используется вместе с -ytws <режим>, а не disabled\n")
+		os.Exit(2)
+	}
 	if p, err := strconv.Atoi(os.Getenv("F2N_SSH_PORT")); err == nil && p > 0 {
 		sshPort = p
 	}
@@ -213,16 +234,17 @@ func main() {
 	}
 
 	opts := convert.Options{
-		FlowsealDir: dir,
-		BatFile:     bat,
-		OutputDir:   out,
-		Interface:   iface,
-		Policy:      policy,
-		GameFilter:  gf,
-		SourceVer:   sourceVer,
-		YoutubeWS:   ytws,
-		Strict:      strict,
-		DryRun:      dryRun,
+		FlowsealDir:    dir,
+		BatFile:        bat,
+		OutputDir:      out,
+		Interface:      iface,
+		Policy:         policy,
+		GameFilter:     gf,
+		SourceVer:      sourceVer,
+		YoutubeWS:      ytws,
+		YoutubeWSExact: ytwsExact,
+		Strict:         strict,
+		DryRun:         dryRun,
 	}
 
 	res, err := convert.Run(opts)

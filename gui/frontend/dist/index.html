@@ -109,12 +109,13 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: non
         </div>
         <div class="row" id="ytwsrow" style="display:none">
           <label>YouTube WS</label>
-          <select id="ytws" title="Профиль wssize для googlevideo из Flowseal 2.0 (service.bat → YouTube WS). Помогает при подвисании загрузки видео, снижает скорость на канале">
+          <select id="ytws" onchange="updateYtwsUI();saveSettings()" title="Профиль для загрузки видео с YouTube из Flowseal 2.0 (service.bat → YouTube WS). У Flowseal включён по умолчанию: с ним видео надёжнее грузится, но медленнее, а первый запрос к новому серверу YouTube сбрасывается (браузер повторяет его сам). Если у вас YouTube и без него грузится на полной скорости — выключите: скорость станет заметно выше">
             <option value="ws-disorder">включён: disorder (как в Flowseal)</option>
             <option value="ws-disorder2">включён: disorder 2</option>
             <option value="ws-fake">включён: fake</option>
-            <option value="disabled">выключен</option>
+            <option value="disabled">выключен (полная скорость, если YouTube и так не тормозит)</option>
           </select>
+          <div class="check" id="ytwsexactwrap" style="display:none" title="Параметры Flowseal дословно (окно wsize=1:scale=1) вместо scale=6. С ним на Keenetic с включённым сетевым ускорителем видео режется до ~45 КБ/с: нужны no ppe и полный перехват ACK (см. REPORT.md). Оставьте выключенным, если не знаете, что это"><input type="checkbox" id="ytwsexact" onchange="saveSettings()"><span>как в Flowseal</span></div>
         </div>
         <div class="row">
           <label>Политика</label><input type="text" id="policy" value="nfqws">
@@ -257,7 +258,7 @@ function badges(res) {
 function opts() {
   return { dir: $("dir").value.trim(), bat: $("bat").value, iface: $("iface").value.trim(),
            policy: $("policy").value.trim(), gf: $("gf").value,
-           zapret: $("zapret").value, ytws: $("ytws").value, strict: $("strict").checked };
+           zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked, strict: $("strict").checked };
 }
 function router() {
   return { host: $("host").value.trim(), port: parseInt($("port").value) || 222,
@@ -267,7 +268,7 @@ function saveSettings() {
   const s = { iface: $("iface").value, gf: $("gf").value,
               policy: $("policy").value, host: $("host").value, port: $("port").value,
               user: $("user").value, updlists: $("updlists").checked,
-              zapret: $("zapret").value, ytws: $("ytws").value };
+              zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked };
   window.go.main.App.SaveSettings(JSON.stringify(s));
 }
 async function loadSettings() {
@@ -283,11 +284,17 @@ async function loadSettings() {
                 zapret: "zapret", ytws: "ytws" };
   Object.keys(map).forEach(k => { if (settings[k] !== undefined) $(map[k]).value = settings[k]; });
   if (settings.updlists !== undefined) $("updlists").checked = settings.updlists;
+  $("ytwsexact").checked = !!settings.ytwsexact;
   updateVersionUI();
 }
 // при смене версии Zapret: строка YouTube WS нужна только для 2.0
 function updateVersionUI() {
   $("ytwsrow").style.display = $("zapret").value === "2" ? "flex" : "none";
+  updateYtwsUI();
+}
+// «как в Flowseal» имеет смысл только при включённом режиме WS
+function updateYtwsUI() {
+  $("ytwsexactwrap").style.display = $("ytws").value !== "disabled" ? "flex" : "none";
 }
 // при выборе стратегии определяем версию по самому файлу
 async function onBatChange() {
@@ -472,7 +479,7 @@ async function doTest() {
   try {
     testReport = await window.go.main.App.TestStrategies(router(), {
       dir, iface: $("iface").value.trim(), policy: $("policy").value.trim(), gf: $("gf").value,
-      ytws: $("ytws").value,
+      ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked,
       strategies: strat, baseline: $("baseline").checked, dpi: $("dpicheck").checked,
       quic: $("quic").checked, rounds });
     renderTestResults();

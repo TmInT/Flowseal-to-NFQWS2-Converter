@@ -78,7 +78,7 @@ var luaSkip = map[string]bool{
 	"zapret-antidpi.lua": true,
 }
 
-// youtubeWSModes — режимы "YouTube WS" из service.bat Flowseal 2.0 (по умолчанию ws-disorder).
+// youtubeWSModes — режимы "YouTube WS" из service.bat Flowseal 2.0.
 // Общий профиль: wssize (нулевая фаза, требует --ipcache-hostname) + действие режима.
 var youtubeWSModes = map[string]string{
 	"ws-fake":      "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero",
@@ -86,9 +86,25 @@ var youtubeWSModes = map[string]string{
 	"ws-disorder2": "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero",
 }
 
-const youtubeWSBase = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all " +
-	"--in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate " +
-	"--in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello "
+// Масштаб окна в wssize-профиле. У Flowseal scale=1: после рукопожатия скрипт
+// wssize_compensate умножает окно в каждом ACK клиента (иначе сервер видит окно
+// в 128 раз меньше реального и режет поток до ~2 КБ за RTT ≈ 45 КБ/с). На роутере
+// ACK клиента попадают в очередь только пока соединение не ушло в аппаратный/
+// программный ускоритель (Keenetic ppe — через ~0.5 с после рукопожатия) или не
+// вышло за окно перехвата connbytes — компенсация обрывается, и скорость падает.
+// scale=6 (типичные параметры wssize из мануала zapret2) от этого не зависит:
+// без компенсации сервер видит четверть реального окна клиента, а не 1/128.
+const (
+	youtubeWSScaleFlowseal = "1" // дословно как в service.bat
+	youtubeWSScaleRouter   = "6" // устойчивый к ускорителю и окну перехвата
+)
+
+// youtubeWSBase — общий профиль GooglevideoWS; scale — масштаб окна wssize.
+func youtubeWSBase(scale string) string {
+	return "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all " +
+		"--in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate " +
+		"--in-range=x --lua-desync=wssize:wsize=1:scale=" + scale + " --payload=tls_client_hello "
+}
 
 // gameSentinel — маркер подстановки %GameFilter%: разворачивается до токенизации,
 // поэтому факт «порты из Game Filter» помечается им и снимается при разборе профиля.
@@ -97,6 +113,16 @@ const gameSentinel = "\x00gamefilter\x00"
 // ParseBatV2 разбирает батник Flowseal 2.0. ytws — режим YouTube WS
 // (disabled|ws-fake|ws-disorder|ws-disorder2); gameTCP/gameUDP — порты Game Filter.
 func ParseBatV2(path, gameTCP, gameUDP, ytws string) (*ParsedV2, error) {
+	return ParseBatV2Scale(path, gameTCP, gameUDP, ytws, false)
+}
+
+// ParseBatV2Scale — ParseBatV2 с выбором масштаба окна wssize: exact=true —
+// параметры Flowseal дословно (scale=1), иначе устойчивый к ускорителю роутера.
+func ParseBatV2Scale(path, gameTCP, gameUDP, ytws string, exact bool) (*ParsedV2, error) {
+	scale := youtubeWSScaleRouter
+	if exact {
+		scale = youtubeWSScaleFlowseal
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -146,8 +172,10 @@ func ParseBatV2(path, gameTCP, gameUDP, ytws string) (*ParsedV2, error) {
 	p := &ParsedV2{}
 	// Переменные service.bat разворачиваются до токенизации: %YoutubeWSProfile%
 	// разворачивается в целый профиль с --new, поэтому по-токенно её не заменить.
+	// Пустой режим = ws-disorder, как в service.bat Flowseal 2.0 (режим включён по
+	// умолчанию: «с большей вероятностью поможет починить прогрузку видео ценой скорости»).
 	if ytws == "" {
-		ytws = "ws-disorder" // режим по умолчанию Flowseal 2.0
+		ytws = "ws-disorder"
 	}
 	cmd = strings.ReplaceAll(cmd, "%BIN%", "")
 	cmd = strings.ReplaceAll(cmd, "%LISTS%", "")
@@ -166,7 +194,7 @@ func ParseBatV2(path, gameTCP, gameUDP, ytws string) (*ParsedV2, error) {
 		cmd = strings.ReplaceAll(cmd, "%YoutubeWSOptions%",
 			`--ipcache-hostname=1 --lua-init=@"..\lua\wssize-compensate.lua" --lua-init=@"..\lua\wssize-retry.lua"`)
 		cmd = strings.ReplaceAll(cmd, "%YoutubeWSProfile%",
-			youtubeWSBase+act+" --blob=gz:0x00000000 --new")
+			youtubeWSBase(scale)+act+" --blob=gz:0x00000000 --new")
 	}
 
 	toks := tokenize(cmd)

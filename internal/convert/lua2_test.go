@@ -32,9 +32,16 @@ func presetNames2(t *testing.T) []string {
 
 func runPreset2(t *testing.T, name, gf string) *Result {
 	t.Helper()
+	return runPreset2WS(t, name, gf, "", false)
+}
+
+// runPreset2WS — то же с явным режимом YouTube WS (по умолчанию он выключен).
+func runPreset2WS(t *testing.T, name, gf, ytws string, exact bool) *Result {
+	t.Helper()
 	res, err := Run(Options{
 		FlowsealDir: fixtureDir2, BatFile: filepath.Join(fixtureDir2, name+".bat"),
 		Interface: "eth3", Policy: "nfqws", GameFilter: gf, SourceVer: "2",
+		YoutubeWS: ytws, YoutubeWSExact: exact,
 	})
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
@@ -65,7 +72,7 @@ func TestLuaV2EveryInstanceResolves(t *testing.T) {
 // с midsld-1 (107) получается 3 сегмента, вместе равные исходному пейлоаду.
 func TestLuaV2WssizeProfileMultidisorder(t *testing.T) {
 	v := newLuaVM(t)
-	lines := v.loadConf(runPreset2(t, "general (ALT11)", "disabled").Conf)
+	lines := v.loadConf(runPreset2WS(t, "general (ALT11)", "disabled", "ws-disorder", false).Conf)
 	line := mustLine(t, lines, "multidisorder:pos=1,midsld-1:ip_id=zero")
 	if verdict := v.run(line, "tls_client_hello"); verdict != 2 || len(v.sends) != 3 {
 		t.Fatalf("verdict=%d sends=%d, want DROP и 3 сегмента", verdict, len(v.sends))

@@ -61,3 +61,42 @@ func TestIfaceFallback(t *testing.T) {
 		t.Fatalf("явно заданный iface потерян: %q", o.Interface)
 	}
 }
+
+// Галка «как в Flowseal» (YTWSExact) передаётся конвертеру только при включённом
+// режиме YouTube WS; при disabled и без режима она ни на что не влияет.
+// В конфиге: обычный режим — wssize scale=6, «как в Flowseal» — scale=1.
+func TestYTWSExactOption(t *testing.T) {
+	a := NewApp()
+	base := ConvertOpts{Dir: "../testdata/flowseal2", Bat: "general (ALT11).bat", Iface: "eth3", GF: "disabled", Zapret: "2"}
+	for _, c := range []struct {
+		ytws   string
+		exact  bool
+		wScale string
+	}{
+		{"ws-disorder", false, "wsize=1:scale=6"},
+		{"WS-Disorder", true, "wsize=1:scale=1"},
+		{"disabled", true, ""},
+		{"", false, "wsize=1:scale=6"}, // пустой режим = ws-disorder, как у Flowseal
+	} {
+		o := base
+		o.YTWS, o.YTWSExact = c.ytws, c.exact
+		opts := a.toOpts(o, "out")
+		wantExact := c.exact && c.ytws != "" && strings.ToLower(c.ytws) != "disabled"
+		if opts.YoutubeWSExact != wantExact || opts.YoutubeWS != strings.ToLower(c.ytws) {
+			t.Errorf("ytws=%q exact=%v: передано YoutubeWS=%q YoutubeWSExact=%v", c.ytws, c.exact, opts.YoutubeWS, opts.YoutubeWSExact)
+		}
+		res, err := a.Preview(o)
+		if err != nil {
+			t.Fatalf("ytws=%q: %v", c.ytws, err)
+		}
+		if c.wScale == "" {
+			if strings.Contains(res.Conf, "wssize") {
+				t.Errorf("ytws=%q: в конфиге есть wssize", c.ytws)
+			}
+			continue
+		}
+		if !strings.Contains(res.Conf, "--lua-desync=wssize:"+c.wScale) {
+			t.Errorf("ytws=%q exact=%v: в конфиге нет wssize %s", c.ytws, c.exact, c.wScale)
+		}
+	}
+}
