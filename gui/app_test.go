@@ -100,3 +100,29 @@ func TestYTWSExactOption(t *testing.T) {
 		}
 	}
 }
+
+// Окно перехвата (раздел 2): недопустимое значение отвергается до любых действий —
+// ни конвертации, ни подключения к роутеру; допустимое проходит проверку, и дело
+// доходит только до SSH-подключения (порт 1 на localhost ничего не слушает).
+func TestWindowValidatedBeforeSSH(t *testing.T) {
+	a := NewApp()
+	r := Router{Host: "127.0.0.1", Port: 1, User: "root"}
+	opts := ConvertOpts{Dir: "../testdata/flowseal", Bat: "general (ALT11).bat", Iface: "eth3"}
+	for _, w := range []string{"abc", "0", "1001", "64; rm -rf /"} {
+		if _, err := a.DeploySSH(opts, r, false, w); err == nil || !strings.Contains(err.Error(), "окно перехвата") {
+			t.Errorf("DeploySSH(window=%q): ожидалась ошибка значения, получено %v", w, err)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nfqws2.conf"), []byte("# Converted by F2N\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.DeployFromFolder(r, dir, true, "5000"); err == nil || !strings.Contains(err.Error(), "окно перехвата") {
+		t.Errorf("DeployFromFolder(window=5000): ожидалась ошибка значения, получено %v", err)
+	}
+	for _, w := range []string{"", "64", "120"} {
+		if _, err := a.DeployFromFolder(r, dir, true, w); err == nil || strings.Contains(err.Error(), "окно перехвата") {
+			t.Errorf("DeployFromFolder(window=%q): значение не должно отвергаться, получено %v", w, err)
+		}
+	}
+}

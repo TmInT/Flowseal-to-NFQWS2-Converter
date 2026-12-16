@@ -181,7 +181,7 @@ func (a *App) sshClient(r Router) *sshctl.Client {
 }
 
 // RouterCheck проверяет SSH-доступ и наличие конфига nfqws2, попутно
-// показывает WAN-интерфейс роутера (маршрут по умолчанию).
+// показывает WAN-интерфейс роутера (маршрут по умолчанию) и окно перехвата.
 func (a *App) RouterCheck(r Router) (string, error) {
 	c := a.sshClient(r)
 	out, err := c.Run("test -f /opt/etc/nfqws2/nfqws2.conf && echo 'SSH OK, конфиг на месте' && /opt/etc/init.d/S51nfqws2 status")
@@ -193,6 +193,9 @@ func (a *App) RouterCheck(r Router) (string, error) {
 		if conf, rerr := c.ReadFile(sshctl.ConfPath); rerr == nil {
 			out += "\nВ конфиге: ISP_INTERFACE='" + sshctl.ISPInterfaceValue(conf) + "'"
 		}
+	}
+	if w, werr := c.Run(sshctl.WindowValueCmd); werr == nil && w != "" {
+		out += "\nОкно перехвата: " + w + " пакетов"
 	}
 	return out, nil
 }
@@ -210,8 +213,13 @@ func exeDir() string {
 	return filepath.Dir(exe)
 }
 
-// DeploySSH конвертирует и устанавливает: бэкап → конфиг → списки → restart → status.
-func (a *App) DeploySSH(o ConvertOpts, r Router, updateLists bool) ([]string, error) {
+// DeploySSH конвертирует и устанавливает: бэкап → конфиг → списки → окно перехвата
+// (если выбрано) → restart → статус. window — окно перехвата пакетов ("" — не менять).
+func (a *App) DeploySSH(o ConvertOpts, r Router, updateLists bool, window string) ([]string, error) {
+	w, err := sshctl.ParseWindow(window)
+	if err != nil {
+		return nil, err // значение проверяется до любых действий с роутером
+	}
 	outDir := filepath.Join(exeDir(), "last-deploy")
 	res, err := convert.Run(a.toOpts(o, outDir))
 	if err != nil {
@@ -225,14 +233,18 @@ func (a *App) DeploySSH(o ConvertOpts, r Router, updateLists bool) ([]string, er
 	}
 	c := a.sshClient(r)
 	adds, _ := convert.ListAdditions(o.Dir)
-	return a.deployKit(c, res.Conf, adds, updateLists, res.Source)
+	return a.deployKit(c, res.Conf, adds, updateLists, res.Source, w)
 }
 
 // DeployFromFolder устанавливает на роутер ранее сохранённую конвертацию
 // (папка с nfqws2.conf и, при наличии, lists/*.add) — без повторной конвертации.
 // Формат конфига одинаков для конвертаций Zapret 1.x и 2.0; версия источника
 // берётся из заголовка и попадает в журнал операций.
-func (a *App) DeployFromFolder(r Router, folder string, updateLists bool) ([]string, error) {
+func (a *App) DeployFromFolder(r Router, folder string, updateLists bool, window string) ([]string, error) {
+	w, err := sshctl.ParseWindow(window)
+	if err != nil {
+		return nil, err // значение проверяется до любых действий с роутером
+	}
 	confPath := filepath.Join(folder, "nfqws2.conf")
 	conf, err := os.ReadFile(confPath)
 	if err != nil {
@@ -263,7 +275,7 @@ func (a *App) DeployFromFolder(r Router, folder string, updateLists bool) ([]str
 		}
 	}
 	c := a.sshClient(r)
-	return a.deployKit(c, string(conf), adds, updateLists, src)
+	return a.deployKit(c, string(conf), adds, updateLists, src, w)
 }
 
 // emitProgress отправляет прогресс деплоя в фронтенд (Wails-событие).
@@ -276,15 +288,19 @@ func (a *App) emitProgress(step, total int, msg string) {
 	})
 }
 
-// deployKit: бэкап → конфиг → списки (дополнение с бэкапами) → restart → статус.
-// src — подпись источника конфига для журнала (версия Zapret).
-func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string, updateLists bool, src string) ([]string, error) {
+// deployKit: бэкап → конфиг → списки (дополнение с бэкапами) → окно перехвата
+// (если выбрано) → restart → статус. src — подпись источника конфига для журнала
+// (версия Zapret); window — окно перехвата пакетов (0 — не менять).
+func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string, updateLists bool, src string, window int) ([]string, error) {
 	// Точный план шагов: источник, интерфейс, бэкап, конфиг, списки (4 шт. либо
-	// «не изменялись»), restart, статус, iptables, готово.
+	// «не изменялись»), окно перехвата (если выбрано), restart, статус, iptables, готово.
 	total := 8
 	if updateLists {
 		total += 4
 	} else {
+		total++
+	}
+	if window > 0 {
 		total++
 	}
 	step := 0
@@ -350,6 +366,13 @@ func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string,
 		}
 	} else {
 		logf("Списки не изменялись (выключено)")
+	}
+
+	// Окно перехвата — до рестарта: новые правила connbytes ставятся этим же рестартом.
+	// Сбой здесь установку стратегии не срывает — скрипт и конфиг на роутере целы.
+	if window > 0 {
+		before, werr := c.SetWindow(window)
+		logf(sshctl.WindowNote(before, window, werr))
 	}
 
 	out, err := c.Run("/opt/etc/init.d/S51nfqws2 restart")

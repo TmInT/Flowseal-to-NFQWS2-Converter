@@ -150,6 +150,19 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: non
           <button onclick="doLog()" title="Последние 50 строк /opt/var/log/nfqws2.log (лог автохостлиста)">Лог автохостлиста</button>
         </div>
         <div class="check" style="margin-top:4px"><input type="checkbox" id="updlists" checked title="Дополнить списки строками из конвертации. Существующие строки не удаляются и не заменяются; перед изменением каждого списка создаётся его бэкап."><span>Обновлять списки (дополнение с бэкапом, без удаления ваших строк)</span></div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+          <label title="Сколько первых пакетов каждого соединения роутер пропускает через обход (штатно 64)">Увеличить окно перехвата</label>
+          <select id="pktwindow" style="flex:none;width:auto" onchange="updateWindowUI();saveSettings()" title="Сколько первых пакетов каждого соединения роутер пропускает через обход (штатно 64). У Flowseal на компьютере ограничения нет, поэтому большее окно ближе к работе на ПК и помогает, если провайдер проверяет соединение ещё раз после установки. Применяется при каждой установке на роутер: после обновления пакета nfqws2-keenetic настройка сбрасывается на 64. Вернуть как было — «свой вариант» и число 64">
+            <option value="">не менять</option>
+            <option value="120">120 пакетов</option>
+            <option value="200">200 пакетов</option>
+            <option value="300">300 пакетов</option>
+            <option value="400">400 пакетов</option>
+            <option value="custom">свой вариант…</option>
+          </select>
+          <input type="text" id="pktwindowcustom" inputmode="numeric" maxlength="4" placeholder="число 1–1000" style="display:none;flex:none;width:110px" onchange="saveSettings()" title="Своё значение окна перехвата в пакетах: целое число от 1 до 1000 (64 — штатное)">
+          <span class="dim" id="windownow"></span>
+        </div>
         <div id="status"></div>
         <div class="note">«Установить» = бэкап текущего конфига → запись нового (блобы уже внутри конфига) → дополнение списков → перезапуск службы. При сбое restart — автооткат из бэкапа.</div>
       </div>
@@ -268,7 +281,8 @@ function saveSettings() {
   const s = { iface: $("iface").value, gf: $("gf").value,
               policy: $("policy").value, host: $("host").value, port: $("port").value,
               user: $("user").value, updlists: $("updlists").checked,
-              zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked };
+              zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked,
+              pktwindow: $("pktwindow").value, pktwindowcustom: $("pktwindowcustom").value };
   window.go.main.App.SaveSettings(JSON.stringify(s));
 }
 async function loadSettings() {
@@ -285,8 +299,19 @@ async function loadSettings() {
   Object.keys(map).forEach(k => { if (settings[k] !== undefined) $(map[k]).value = settings[k]; });
   if (settings.updlists !== undefined) $("updlists").checked = settings.updlists;
   $("ytwsexact").checked = !!settings.ytwsexact;
+  // окно перехвата: неизвестное сохранённое значение (например, от другой сборки) — «не менять»
+  $("pktwindow").value = ["", "120", "200", "300", "400", "custom"].includes(settings.pktwindow) ? settings.pktwindow : "";
+  $("pktwindowcustom").value = typeof settings.pktwindowcustom === "string" ? settings.pktwindowcustom : "";
+  updateWindowUI();
   updateVersionUI();
 }
+// ---- окно перехвата (раздел 2): «» — не менять, пресет или «свой вариант» ----
+// выбор применяется при установке на роутер (обе кнопки), в конвертацию не входит
+function windowOpt() { return $("pktwindow").value === "custom" ? $("pktwindowcustom").value.trim() : $("pktwindow").value; }
+function windowValid() { const v = windowOpt(); return v === "" || (/^[0-9]{1,4}$/.test(v) && +v >= 1 && +v <= 1000); }
+const windowError = "Окно перехвата: укажите целое число от 1 до 1000 или выберите «не менять»";
+// поле своего значения видно только при выбранном «свой вариант»
+function updateWindowUI() { $("pktwindowcustom").style.display = $("pktwindow").value === "custom" ? "" : "none"; }
 // при смене версии Zapret: строка YouTube WS нужна только для 2.0
 function updateVersionUI() {
   $("ytwsrow").style.display = $("zapret").value === "2" ? "flex" : "none";
@@ -367,6 +392,9 @@ async function doCheck() {
   try {
     const out = await window.go.main.App.RouterCheck(router());
     status("Роутер: OK", "ok"); log("SSH: " + out);
+    // текущее окно перехвата — рядом с выбором, чтобы видно было, что меняется
+    const m = out.match(/Окно перехвата: (\d+) пакетов/);
+    $("windownow").textContent = m ? "на роутере: " + m[1] : "";
     saveSettings();
   } catch (e) { status("Роутер недоступен: " + e, "err"); }
 }
@@ -387,10 +415,12 @@ window.addEventListener("DOMContentLoaded", () => {
   loadSettings().then(() => { refreshBats(); checkPending(); checkUpdate(); });
 });
 async function doDeploy() {
-  if (!confirm("Установить конфиг на роутер? Предыдущий будет сохранён как .bak-f2n-*")) return;
+  if (!windowValid()) { status(windowError, "warn"); return; }
+  const w = windowOpt();
+  if (!confirm("Установить конфиг на роутер? Предыдущий будет сохранён как .bak-f2n-*" + (w ? "\n\nОкно перехвата будет заменено на " + w + " пакетов" : ""))) return;
   busy(true); $("out").value = ""; status("Деплой…");
   try {
-    const logs = await window.go.main.App.DeploySSH(opts(), router(), $("updlists").checked);
+    const logs = await window.go.main.App.DeploySSH(opts(), router(), $("updlists").checked, w);
     $("out").value = logs.join("\n");
     status("Установлено — проверьте Discord/YouTube", "ok");
     saveSettings();
@@ -400,10 +430,12 @@ async function doDeploy() {
 async function doDeployFromFolder() {
   const dir = $("kitdir").value.trim();
   if (!dir) { status("Укажите папку с конвертацией (там должен быть nfqws2.conf)", "warn"); return; }
-  if (!confirm("Установить конфиг из папки «" + dir + "»? Текущий будет сохранён как .bak-f2n-*")) return;
+  if (!windowValid()) { status(windowError, "warn"); return; }
+  const w = windowOpt();
+  if (!confirm("Установить конфиг из папки «" + dir + "»? Текущий будет сохранён как .bak-f2n-*" + (w ? "\n\nОкно перехвата будет заменено на " + w + " пакетов" : ""))) return;
   busy(true); $("out").value = ""; status("Деплой из папки…");
   try {
-    const logs = await window.go.main.App.DeployFromFolder(router(), dir, $("updlists").checked);
+    const logs = await window.go.main.App.DeployFromFolder(router(), dir, $("updlists").checked, w);
     $("out").value = logs.join("\n");
     status("Установлено — проверьте Discord/YouTube", "ok");
     saveSettings();

@@ -51,6 +51,8 @@ SSH (Entware, порт 222):
   -ssh-restart   перезапуск службы
   -ssh-log       последние 50 строк лога автохостлиста
   -ssh-deploy    установить: бэкап → конфиг → списки → restart → status
+  -ssh-window N  окно перехвата пакетов (штатно 64; типовые 120–400, допустимо 1–1000). С -ssh-deploy
+                 применяется перед restart; само по себе — ставит окно и перезапускает службу
   -deploy-check  проверить SSH-доступ и запись, ничего не меняя
 `
 
@@ -62,6 +64,7 @@ func main() {
 	sshMode := ""
 	sshHost, sshUser, sshPass := "192.168.1.1", "root", ""
 	sshPort, sshPortFlag := 222, ""
+	sshWindowFlag := ""
 
 	boolFlags := map[string]*bool{
 		"-strict": &strict, "-dry-run": &dryRun, "-ytws-exact": &ytwsExact,
@@ -72,7 +75,7 @@ func main() {
 		"-o": &out, "-iface": &iface, "-policy": &policy, "-gf": &gf,
 		"-zapret": &sourceVer, "-ytws": &ytws,
 		"-ssh-host": &sshHost, "-ssh-user": &sshUser, "-ssh-pass": &sshPass,
-		"-ssh-mode": &sshMode, "-ssh-port": &sshPortFlag,
+		"-ssh-mode": &sshMode, "-ssh-port": &sshPortFlag, "-ssh-window": &sshWindowFlag,
 	}
 
 	argv := os.Args[1:]
@@ -147,6 +150,11 @@ func main() {
 	if p, err := strconv.Atoi(os.Getenv("F2N_SSH_PORT")); err == nil && p > 0 {
 		sshPort = p
 	}
+	window, werr := sshctl.ParseWindow(sshWindowFlag)
+	if werr != nil {
+		fmt.Fprintf(os.Stderr, "f2n: %v\n", werr)
+		os.Exit(2)
+	}
 
 	sc := sshctl.New(sshctl.Options{Host: sshHost, Port: sshPort, User: sshUser, Pass: sshPass})
 
@@ -183,6 +191,30 @@ func main() {
 				os.Exit(1)
 			}
 		}
+		return
+	}
+
+	// смена одного окна перехвата — без конвертации (стратегию можно не указывать)
+	if window > 0 && len(pos) < 2 {
+		if sshPass == "" {
+			sshPass = promptPass()
+		}
+		sc2 := sshctl.New(sshctl.Options{Host: sshHost, Port: sshPort, User: sshUser, Pass: sshPass})
+		before, err := sc2.SetWindow(window)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "f2n: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(sshctl.WindowNote(before, window, nil))
+		out, err := sc2.Service("restart")
+		fmt.Println("Restart: " + firstLine(out))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		time.Sleep(3 * time.Second)
+		st, _ := sc2.Service("status")
+		fmt.Println("Статус: " + firstLine(st))
 		return
 	}
 
@@ -226,6 +258,9 @@ func main() {
 			}
 		} else {
 			fmt.Println("WAN-интерфейс определить не удалось — используется " + iface)
+		}
+		if w, werr := sc.Run(sshctl.WindowValueCmd); werr == nil && w != "" {
+			fmt.Println("Окно перехвата: " + w + " пакетов")
 		}
 		if checkOnly {
 			fmt.Println("SSH: доступ есть, конфиг найден. Полная проверка записи будет выполнена при деплое.")
@@ -313,6 +348,17 @@ func main() {
 			fmt.Printf("  ✓ Список %s: +%d строк\n", name, n)
 		}
 		_ = total
+
+		// окно перехвата — до рестарта: правила connbytes ставятся этим же рестартом;
+		// сбой установку стратегии не срывает
+		if window > 0 {
+			before, serr := sc.SetWindow(window)
+			if serr != nil {
+				fmt.Fprintf(os.Stderr, "f2n: %v\n", sshctl.WindowNote(before, window, serr))
+			} else {
+				fmt.Println("  ✓ " + sshctl.WindowNote(before, window, nil))
+			}
+		}
 
 		out, err := sc.Service("restart")
 		fmt.Println("  ✓ Restart: " + firstLine(out))
