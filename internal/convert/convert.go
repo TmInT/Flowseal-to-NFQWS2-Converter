@@ -36,12 +36,18 @@ type Result struct {
 	Infos     []string
 	SourceVer int    // 1 или 2 — определённая версия Zapret
 	Source    string // подпись источника для REPORT.md
+	// Flowseal — версия Flowseal из service.bat папки и итог проверки конвертером:
+	// "2.0.0 (проверена)". Пусто — service.bat нет или стратегия не линии 2.x.
+	Flowseal string
+	// WSScript — что в профиле YouTube WS восстанавливает скорость после обрезки окна:
+	// wssize_compensate | wssize_fixer. Пусто — профиля в конфиге нет.
+	WSScript string
 }
 
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v2.1.1"
+var toolVersion = "F2N v2.1.2"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }
@@ -72,9 +78,75 @@ func Run(opts Options) (*Result, error) {
 	}
 	res.SourceVer = ver
 	if ver == 2 {
-		return runV2(opts, res)
+		svc := flowseal.ReadService(opts.FlowsealDir)
+		noteFlowseal(opts, res, svc)
+		return runV2(opts, res, svc)
 	}
 	return runV1(opts, res)
+}
+
+// noteFlowseal — версия Flowseal в папке (service.bat) и её проверка конвертером:
+// проверенная версия — заметка, прочая — предупреждение (строгий режим на нём
+// останавливается). Заодно поясняет, откуда взят профиль YouTube WS, когда
+// service.bat нет или его строки не узнались.
+func noteFlowseal(opts Options, res *Result, svc *flowseal.Service) {
+	ytws := opts.YoutubeWS
+	if ytws == "" {
+		ytws = "ws-disorder"
+	}
+	wsUsed := ytws != "disabled"
+	if svc == nil {
+		if wsUsed {
+			res.Infos = append(res.Infos, "service.bat папки Flowseal не найден - профиль YouTube WS взят из встроенного образца Flowseal 2.0.0")
+		}
+		return
+	}
+	switch {
+	case svc.Version == "":
+		res.Infos = append(res.Infos, "версия Flowseal не определена: в service.bat нет строки LOCAL_VERSION")
+	case flowseal.Verified(svc.Version):
+		res.Flowseal = svc.Version + " (проверена)"
+		res.Infos = append(res.Infos, "Flowseal "+svc.Version+": версия проверена с этим конвертером")
+	default:
+		res.Flowseal = svc.Version + " (не проверена)"
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"Flowseal %s с этой версией конвертера не проверена (проверенные: %s) - обновите конвертер и проверьте результат",
+			svc.Version, flowseal.VerifiedList()))
+	}
+	if wsUsed && svc.WS == nil {
+		res.Infos = append(res.Infos, "в service.bat не найдены определения YouTube WS - профиль взят из встроенного образца Flowseal 2.0.0")
+	}
+}
+
+// wsKeeperText — как профиль YouTube WS восстанавливает скорость после обрезки окна
+// (wssize_compensate — свой lua Flowseal 2.0.0, wssize_fixer — штатная функция
+// zapret2 в более поздних версиях) и какие пакеты клиента он обязан видеть до конца
+// соединения. Формулировки для журнала и REPORT.
+type wsKeeperText struct {
+	instance string // имя экземпляра
+	scale    string // чем задан масштаб окна в профиле: "wssize" / "wssize_fixer"
+	full     string // "полного перехвата ACK" / "полного перехвата исходящих пакетов клиента"
+	each     string // "в **каждом** ACK клиента" / "в **каждом** исходящем пакете клиента"
+	queue    string // "чтобы ACK не выпадали из очереди" / "чтобы исходящие пакеты клиента не выпадали из очереди"
+	plain    string // "переписывать окно в каждом ACK клиента" / "… в каждом исходящем пакете клиента"
+	subject  string // "ACKи" / "исходящие пакеты клиента" — что перестаёт попадать в nfqws2
+}
+
+func wsKeeper(res *Result) wsKeeperText {
+	if res.WSScript == "wssize_fixer" {
+		return wsKeeperText{instance: "wssize_fixer", scale: "wssize_fixer",
+			full:    "полного перехвата исходящих пакетов клиента",
+			each:    "в **каждом** исходящем пакете клиента",
+			queue:   "чтобы исходящие пакеты клиента не выпадали из очереди",
+			plain:   "переписывать окно в каждом исходящем пакете клиента",
+			subject: "исходящие пакеты клиента"}
+	}
+	return wsKeeperText{instance: "wssize_compensate", scale: "wssize",
+		full:    "полного перехвата ACK",
+		each:    "в **каждом** ACK клиента",
+		queue:   "чтобы ACK не выпадали из очереди",
+		plain:   "переписывать окно в каждом ACK клиента",
+		subject: "ACKи"}
 }
 
 // gamePortsOf — диапазоны Game Filter для подстановки в %GameFilterTCP/UDP%.
@@ -508,13 +580,18 @@ func WriteOutputs(opts Options, res *Result) ([]string, error) {
 func buildReport(opts Options, res *Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Отчёт конвертации %s → nfqws2\n\n", filepath.Base(opts.BatFile))
-	fmt.Fprintf(&b, "Инструмент: %s · Источник: `%s` · Версия Zapret: %s · GameFilter: %s · Интерфейс: %s\n\n",
+	fmt.Fprintf(&b, "Инструмент: %s · Источник: `%s` · Версия Zapret: %s · GameFilter: %s · Интерфейс: %s",
 		toolVersion, opts.BatFile, res.Source, opts.GameFilter, opts.Interface)
+	if res.Flowseal != "" {
+		fmt.Fprintf(&b, " · Flowseal: %s", res.Flowseal)
+	}
+	b.WriteString("\n\n")
 	if res.SourceVer == 2 {
 		ytws := opts.YoutubeWS
 		if ytws == "" {
 			ytws = "ws-disorder"
 		}
+		k := wsKeeper(res)
 		switch {
 		case ytws == "disabled":
 			b.WriteString("YouTube WS: **выключен** — googlevideo обрабатывает общий профиль стратегии, скорость не ограничивается. " +
@@ -522,21 +599,21 @@ func buildReport(opts Options, res *Result) string {
 				"у Flowseal он включён по умолчанию именно для этого.\n\n")
 		case opts.YoutubeWSExact:
 			fmt.Fprintf(&b, "Режим YouTube WS: %s — профиль GooglevideoWS с параметрами Flowseal **дословно** (`wsize=1:scale=1`)\n\n", ytwsLabel(ytws))
-			b.WriteString("> **Требования точного режима.** С `scale=1` скрипт `wssize_compensate` обязан переписывать окно " +
-				"в **каждом** ACK клиента за всё время соединения. Для этого нужно: (1) чтобы соединение не уходило в ускоритель роутера " +
-				"(на Keenetic выключите сетевой ускоритель в CLI: `no ppe` и `system configuration save`); (2) чтобы ACK не выпадали из очереди — " +
+			b.WriteString("> **Требования точного режима.** С `scale=1` скрипт `" + k.instance + "` обязан переписывать окно " +
+				k.each + " за всё время соединения. Для этого нужно: (1) чтобы соединение не уходило в ускоритель роутера " +
+				"(на Keenetic выключите сетевой ускоритель в CLI: `no ppe` и `system configuration save`); (2) " + k.queue + " — " +
 				"без ограничения `connbytes` для TCP (в nfqws2-keenetic окно задают `MAX_PKT_OUT_TCP` в init-скрипте). " +
 				"Иначе через ~0.5 с после рукопожатия сервер видит окно в 128 раз меньше реального и googlevideo режется до ~45 КБ/с " +
 				"(измерено на Keenetic Giga KN-1011). Без этих условий используйте обычный режим (`scale=6`).\n\n")
 		default:
-			fmt.Fprintf(&b, "Режим YouTube WS: %s — профиль GooglevideoWS (wssize + действие режима; требует --ipcache-hostname), включён по умолчанию — как в service.bat Flowseal 2.0\n\n", ytwsLabel(ytws))
+			fmt.Fprintf(&b, "Режим YouTube WS: %s — профиль GooglevideoWS (%s + действие режима; требует --ipcache-hostname), включён по умолчанию — как в service.bat Flowseal 2.0\n\n", ytwsLabel(ytws), k.scale)
 			b.WriteString("> **Скорость.** У Flowseal WS включён по умолчанию как размен «зато работает»: загрузка видео идёт медленнее, " +
 				"а первый запрос к каждому новому IP googlevideo сбрасывается (так задумано в Flowseal; браузер повторяет его сам). " +
 				"Если на вашем провайдере YouTube и без WS грузится на полной скорости — выключите его (флаг `-ytws disabled` / " +
 				"поле «YouTube WS» в GUI): скорость вырастет в разы.\n\n" +
-				"> **Окно wssize: `wsize=1:scale=6` вместо `scale=1` у Flowseal** (типовые параметры wssize из мануала zapret2). " +
-				"С `scale=1` скрипт `wssize_compensate` должен переписывать окно в каждом ACK клиента за всё время соединения. " +
-				"На роутере ACKи перестают попадать в nfqws2, как только соединение уходит в сетевой ускоритель (Keenetic: " +
+				"> **Окно " + k.scale + ": `wsize=1:scale=6` вместо `scale=1` у Flowseal** (типовые параметры wssize из мануала zapret2). " +
+				"С `scale=1` скрипт `" + k.instance + "` должен " + k.plain + " за всё время соединения. " +
+				"На роутере " + k.subject + " перестают попадать в nfqws2, как только соединение уходит в сетевой ускоритель (Keenetic: " +
 				"через ~0.5 с после рукопожатия) или выходит за окно перехвата `connbytes`, — и сервер видит окно в 128 раз меньше " +
 				"реального: googlevideo режется до ~45 КБ/с (измерено на Keenetic Giga KN-1011). С `scale=6` профиль от этого " +
 				"не зависит: сервер видит четверть реального окна клиента. Дословно как у Flowseal — флаг `-ytws-exact` (см. требования там).\n\n")

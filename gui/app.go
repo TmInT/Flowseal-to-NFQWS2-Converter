@@ -197,6 +197,11 @@ func (a *App) RouterCheck(r Router) (string, error) {
 	if w, werr := c.Run(sshctl.WindowValueCmd); werr == nil && w != "" {
 		out += "\nОкно перехвата: " + w + " пакетов"
 	}
+	if sl, serr := c.ReadServiceLists(); serr == nil {
+		for _, w := range sl.ServiceWarnings() {
+			out += "\n⚠ " + w
+		}
+	}
 	return out, nil
 }
 
@@ -225,6 +230,24 @@ func (a *App) DeploySSH(o ConvertOpts, r Router, updateLists bool, window string
 	if err != nil {
 		return nil, err
 	}
+	// базовые домены Discord и YouTube в списках роутера (в исключениях или отсутствующие).
+	// Проверка идёт до записи REPORT.md, чтобы предупреждения попали и туда; в строгом
+	// режиме установка останавливается, пока на роутере ничего не изменилось. Строки,
+	// которыми установка дополнит user.list, и домены профилей нового конфига на 443 считаются
+	// уже присутствующими
+	adds, _ := convert.ListAdditions(o.Dir)
+	sl, _ := a.sshClient(r).ReadServiceLists()
+	if updateLists {
+		sl.Adding = adds["user.list"]
+	}
+	sl.Conf = res.Conf
+	svcWarns := sl.ServiceWarnings()
+	if len(svcWarns) > 0 {
+		if o.Strict {
+			return nil, fmt.Errorf("строгий режим: %s (на роутере ничего не изменено)", strings.Join(svcWarns, "; "))
+		}
+		res.Warnings = append(res.Warnings, svcWarns...)
+	}
 	if err := strictFail(o.Strict, res); err != nil {
 		return nil, err
 	}
@@ -232,7 +255,6 @@ func (a *App) DeploySSH(o ConvertOpts, r Router, updateLists bool, window string
 		return nil, err
 	}
 	c := a.sshClient(r)
-	adds, _ := convert.ListAdditions(o.Dir)
 	return a.deployKit(c, res.Conf, adds, updateLists, res.Source, w)
 }
 
@@ -316,6 +338,21 @@ func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string,
 		a.emitProgress(step, total, s)
 	}
 
+	// функции Lua, которых конфиг ждёт от библиотек роутера: проверка, пока на
+	// роутере ничего не изменилось (с отсутствующей функцией nfqws2 не стартует)
+	if err := c.CheckLuaFunctions(conf); err != nil {
+		return nil, err
+	}
+	// базовые домены Discord и YouTube в списках роутера: предупреждения выводятся
+	// в конец журнала, установка не останавливается. Ставится новый конфиг - домены его
+	// профилей стратегии на 443 считаются присутствующими
+	sl, _ := c.ReadServiceLists()
+	if updateLists {
+		sl.Adding = adds["user.list"]
+	}
+	sl.Conf = conf
+	svcWarns := sl.ServiceWarnings()
+
 	stamp := time.Now().Format("20060102-150405")
 	bak := "/opt/etc/nfqws2/nfqws2.conf.bak-f2n-" + stamp
 	curConf, rerr := c.ReadFile("/opt/etc/nfqws2/nfqws2.conf")
@@ -387,6 +424,9 @@ func (a *App) deployKit(c *sshctl.Client, conf string, adds map[string][]string,
 	ipt, _ := c.Run("iptables-save 2>/dev/null | grep -c nfqws")
 	logf("Статус: " + firstLine(st))
 	logf("Правил nfqws в iptables: " + firstLine(ipt))
+	for _, w := range svcWarns {
+		note("⚠ " + w)
+	}
 	logf("ГОТОВО — проверьте Discord/YouTube с клиента")
 	return logs, nil
 }

@@ -60,8 +60,9 @@ type slot2 struct {
 	kind   string
 }
 
-// runV2 — конвертация стратегий Flowseal 2.0.
-func runV2(opts Options, res *Result) (*Result, error) {
+// runV2 — конвертация стратегий Flowseal 2.0. svc — service.bat папки Flowseal
+// (версия и определения YouTube WS); nil — файла нет, берётся встроенный образец 2.0.0.
+func runV2(opts Options, res *Result, svc *flowseal.Service) (*Result, error) {
 	rl := defaultRouterLists()
 
 	gameTCP, gameUDP := gamePortsOf(opts)
@@ -73,17 +74,38 @@ func runV2(opts Options, res *Result) (*Result, error) {
 	if ytws == "" {
 		ytws = "ws-disorder" // режим по умолчанию Flowseal 2.0
 	}
+	// wsDefs — определения YouTube WS; wsFrom — откуда они, для журнала
+	var wsDefs *flowseal.WSDefs
+	wsFrom := "из встроенного образца Flowseal 2.0.0"
+	if svc != nil && svc.WS != nil {
+		wsDefs = svc.WS
+		wsFrom = "из service.bat Flowseal"
+	}
+	// Чем профиль восстанавливает скорость после обрезки окна (wssize_compensate у
+	// Flowseal 2.0.0, wssize_fixer позже) — от этого зависят пояснения в журнале и REPORT.
+	var k wsKeeperText
+	if ytws != "disabled" {
+		keeper := wsDefs
+		if keeper == nil {
+			keeper = flowseal.BuiltinWS()
+		}
+		res.WSScript = keeper.Keeper()
+		k = wsKeeper(res)
+		if res.WSScript == "wssize_fixer" {
+			res.Infos = append(res.Infos, "wssize_fixer появился в zapret2 v1.0.9 - на роутере нужен пакет nfqws2-keenetic 1.5.4 или новее (при установке конвертер проверит это до записи конфига)")
+		}
+	}
 	switch {
 	case ytws == "disabled":
 		res.Infos = append(res.Infos, "YouTube WS: выключен — googlevideo обрабатывает общий профиль стратегии, скорость не ограничивается; если видео грузится медленно, включите режим (-ytws ws-disorder)")
 	case opts.YoutubeWSExact:
 		res.Infos = append(res.Infos, "YouTube WS: "+ytwsLabel(ytws)+" — профиль GooglevideoWS с параметрами Flowseal дословно (wsize=1:scale=1)")
-		res.Infos = append(res.Infos, "YouTube WS (точный режим): требует выключенного ускорителя роутера (Keenetic: no ppe) и полного перехвата ACK, иначе googlevideo режется до ~45 КБ/с")
+		res.Infos = append(res.Infos, "YouTube WS (точный режим): требует выключенного ускорителя роутера (Keenetic: no ppe) и "+k.full+", иначе googlevideo режется до ~45 КБ/с")
 	default:
-		res.Infos = append(res.Infos, "YouTube WS: "+ytwsLabel(ytws)+" — профиль GooglevideoWS с wssize wsize=1:scale=6 (вместо scale=1 у Flowseal: на роутере так профиль не режется ускорителем Keenetic и окном перехвата) и --ipcache-hostname; для полной скорости при мягком провайдере — -ytws disabled")
+		res.Infos = append(res.Infos, "YouTube WS: "+ytwsLabel(ytws)+" — профиль GooglevideoWS ("+wsFrom+") с "+k.scale+" wsize=1:scale=6 (вместо scale=1 у Flowseal: на роутере так профиль не режется ускорителем Keenetic и окном перехвата) и --ipcache-hostname; для полной скорости при мягком провайдере — -ytws disabled")
 	}
 
-	parsed, err := flowseal.ParseBatV2Scale(opts.BatFile, gameTCP, gameUDP, ytws, opts.YoutubeWSExact)
+	parsed, err := flowseal.ParseBatV2Defs(opts.BatFile, gameTCP, gameUDP, ytws, opts.YoutubeWSExact, wsDefs)
 	if err != nil {
 		return nil, err
 	}

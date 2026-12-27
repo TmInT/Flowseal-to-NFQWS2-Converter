@@ -263,6 +263,11 @@ func main() {
 			fmt.Println("Окно перехвата: " + w + " пакетов")
 		}
 		if checkOnly {
+			if sl, serr := sc.ReadServiceLists(); serr == nil {
+				for _, w := range sl.ServiceWarnings() {
+					fmt.Println("⚠ " + w)
+				}
+			}
 			fmt.Println("SSH: доступ есть, конфиг найден. Полная проверка записи будет выполнена при деплое.")
 			return
 		}
@@ -329,6 +334,27 @@ func main() {
 	if sshDeploy && !dryRun {
 		fmt.Printf("\nУстановка на %s (SSH)...\n", sshHost)
 		conf := res.Conf
+		// функции Lua, которых конфиг ждёт от библиотек роутера: пока ничего не изменено
+		if err := sc.CheckLuaFunctions(conf); err != nil {
+			fmt.Fprintf(os.Stderr, "f2n: %v\n", err)
+			os.Exit(1)
+		}
+		// базовые домены Discord и YouTube в списках роутера (в исключениях или
+		// отсутствующие): предупреждения выводятся в конце установки; в строгом
+		// режиме - ошибка, пока на роутере ничего не изменилось. Установка сама
+		// дополнит user.list, а профили нового конфига перехватывают свои домены на 443 -
+		// те и другие считаются уже добавленными
+		adds, _ := convert.ListAdditions(dir)
+		var svcWarns []string
+		if sl, serr := sc.ReadServiceLists(); serr == nil {
+			sl.Adding = adds["user.list"]
+			sl.Conf = conf
+			svcWarns = sl.ServiceWarnings()
+		}
+		if len(svcWarns) > 0 && strict {
+			fmt.Fprintf(os.Stderr, "f2n: strict-режим: %s (на роутере ничего не изменено)\n", strings.Join(svcWarns, "; "))
+			os.Exit(1)
+		}
 		bak, err := sc.WriteConf(conf)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "f2n: %v\n", err)
@@ -336,7 +362,6 @@ func main() {
 		}
 		fmt.Println("  ✓ Бэкап: " + bak)
 
-		adds, _ := convert.ListAdditions(dir)
 		total := 0
 		for _, name := range []string{"user.list", "exclude.list", "ipset.list", "ipset_exclude.list"} {
 			n, err := sc.MergeList(name, adds[name])
@@ -372,6 +397,9 @@ func main() {
 		fmt.Println("  ✓ Статус: " + firstLine(st))
 		ipt, _ := sc.Run("iptables-save 2>/dev/null | grep -c nfqws")
 		fmt.Println("  ✓ Правил nfqws в iptables: " + ipt)
+		for _, w := range svcWarns {
+			fmt.Println("  ⚠ " + w)
+		}
 		fmt.Println("\nГотово. Проверьте Discord/YouTube с клиента.")
 	} else if checkOnly {
 		fmt.Println("SSH доступ проверен (см. выше). Конвертация не выполнялась.")

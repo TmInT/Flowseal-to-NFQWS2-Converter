@@ -78,14 +78,6 @@ var luaSkip = map[string]bool{
 	"zapret-antidpi.lua": true,
 }
 
-// youtubeWSModes — режимы "YouTube WS" из service.bat Flowseal 2.0.
-// Общий профиль: wssize (нулевая фаза, требует --ipcache-hostname) + действие режима.
-var youtubeWSModes = map[string]string{
-	"ws-fake":      "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero",
-	"ws-disorder":  "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero",
-	"ws-disorder2": "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero",
-}
-
 // Масштаб окна в wssize-профиле. У Flowseal scale=1: после рукопожатия скрипт
 // wssize_compensate умножает окно в каждом ACK клиента (иначе сервер видит окно
 // в 128 раз меньше реального и режет поток до ~2 КБ за RTT ≈ 45 КБ/с). На роутере
@@ -94,17 +86,13 @@ var youtubeWSModes = map[string]string{
 // вышло за окно перехвата connbytes — компенсация обрывается, и скорость падает.
 // scale=6 (типичные параметры wssize из мануала zapret2) от этого не зависит:
 // без компенсации сервер видит четверть реального окна клиента, а не 1/128.
+// В Flowseal после 18.12.2026 вместо своего скрипта работает штатный wssize_fixer
+// с тем же требованием (видеть исходящие пакеты клиента до конца соединения) —
+// масштаб подменяется в нём так же.
 const (
 	youtubeWSScaleFlowseal = "1" // дословно как в service.bat
 	youtubeWSScaleRouter   = "6" // устойчивый к ускорителю и окну перехвата
 )
-
-// youtubeWSBase — общий профиль GooglevideoWS; scale — масштаб окна wssize.
-func youtubeWSBase(scale string) string {
-	return "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all " +
-		"--in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate " +
-		"--in-range=x --lua-desync=wssize:wsize=1:scale=" + scale + " --payload=tls_client_hello "
-}
 
 // gameSentinel — маркер подстановки %GameFilter%: разворачивается до токенизации,
 // поэтому факт «порты из Game Filter» помечается им и снимается при разборе профиля.
@@ -119,6 +107,12 @@ func ParseBatV2(path, gameTCP, gameUDP, ytws string) (*ParsedV2, error) {
 // ParseBatV2Scale — ParseBatV2 с выбором масштаба окна wssize: exact=true —
 // параметры Flowseal дословно (scale=1), иначе устойчивый к ускорителю роутера.
 func ParseBatV2Scale(path, gameTCP, gameUDP, ytws string, exact bool) (*ParsedV2, error) {
+	return ParseBatV2Defs(path, gameTCP, gameUDP, ytws, exact, nil)
+}
+
+// ParseBatV2Defs — ParseBatV2Scale с определениями YouTube WS из service.bat папки
+// Flowseal (nil — встроенный образец релиза 2.0.0).
+func ParseBatV2Defs(path, gameTCP, gameUDP, ytws string, exact bool, defs *WSDefs) (*ParsedV2, error) {
 	scale := youtubeWSScaleRouter
 	if exact {
 		scale = youtubeWSScaleFlowseal
@@ -186,15 +180,14 @@ func ParseBatV2Scale(path, gameTCP, gameUDP, ytws string, exact bool) (*ParsedV2
 		cmd = strings.ReplaceAll(cmd, "%YoutubeWSOptions%", "")
 		cmd = strings.ReplaceAll(cmd, "%YoutubeWSProfile%", "")
 	} else {
-		act, ok := youtubeWSModes[ytws]
-		if !ok {
-			return nil, fmt.Errorf("неизвестный режим YouTube WS: %s", ytws)
+		wsOptions, wsProfile, err := wsSubstitution(defs, ytws, scale)
+		if err != nil {
+			return nil, err
 		}
-		// --wf-tcp-empty — параметр WinDivert (только Windows), на роутере не нужен
-		cmd = strings.ReplaceAll(cmd, "%YoutubeWSOptions%",
-			`--ipcache-hostname=1 --lua-init=@"..\lua\wssize-compensate.lua" --lua-init=@"..\lua\wssize-retry.lua"`)
-		cmd = strings.ReplaceAll(cmd, "%YoutubeWSProfile%",
-			youtubeWSBase(scale)+act+" --blob=gz:0x00000000 --new")
+		// --wf-tcp-empty — параметр WinDivert (только Windows): приходит в строке из
+		// service.bat и отсекается при разборе, как и прочие --wf-*
+		cmd = strings.ReplaceAll(cmd, "%YoutubeWSOptions%", wsOptions)
+		cmd = strings.ReplaceAll(cmd, "%YoutubeWSProfile%", wsProfile)
 	}
 
 	toks := tokenize(cmd)
@@ -331,6 +324,41 @@ var reInlineBlob = regexp.MustCompile(`^[A-Za-z0-9_]+:0x[0-9a-fA-F]*$`)
 
 // reLuaAssign — инлайн lua-код вида "ИМЯ=выражение" (объявление блоба кодом).
 var reLuaAssign = regexp.MustCompile(`^([A-Za-z0-9_]+)=`)
+
+// wsSubstitution — то, что Flowseal подставляет в стратегию на места %YoutubeWSOptions%
+// и %YoutubeWSProfile% для режима ytws. Определения — из service.bat папки (defs;
+// nil — встроенный образец релиза 2.0.0). scale — масштаб окна в экземпляре
+// wssize/wssize_fixer профиля.
+func wsSubstitution(defs *WSDefs, ytws, scale string) (options, profile string, err error) {
+	if defs == nil {
+		defs = BuiltinWS()
+	}
+	mode, ok := defs.Mode(ytws)
+	if !ok {
+		return "", "", fmt.Errorf("неизвестный режим YouTube WS: %s (в service.bat есть: %s)", ytws, defs.ModeNames())
+	}
+	options = defs.Options
+	if mode.Extra != "" {
+		options += " " + mode.Extra
+	}
+	profile = wsScale(strings.ReplaceAll(defs.Profile, "%YoutubeWSActions%", mode.Actions), scale)
+	return options, profile, nil
+}
+
+var (
+	// reWsInstance — экземпляр wssize/wssize_fixer со всеми параметрами.
+	reWsInstance = regexp.MustCompile(`--lua-desync=wssize(?:_fixer)?(?::[^ \t"]*)?`)
+	// reWsScaleParam — параметр scale= внутри экземпляра.
+	reWsScaleParam = regexp.MustCompile(`(^|:)scale=[^:]*`)
+)
+
+// wsScale подменяет масштаб окна в экземплярах wssize/wssize_fixer профиля, прочие
+// экземпляры не трогает. Экземпляра с scale= нет — строка возвращается как есть.
+func wsScale(profile, scale string) string {
+	return reWsInstance.ReplaceAllStringFunc(profile, func(inst string) string {
+		return reWsScaleParam.ReplaceAllString(inst, "${1}scale="+scale)
+	})
+}
 
 // parseProfileV2 разбирает токены одного профиля: непозиционное — в поля,
 // позиционное (--payload/--in-range/--out-range/--lua-desync) — в Chain.

@@ -414,6 +414,18 @@ window.addEventListener("DOMContentLoaded", () => {
   try { window.go.main.App.Version().then(v => { if (v) $("appver").textContent = v + " · "; }); } catch (e) {}
   loadSettings().then(() => { refreshBats(); checkPending(); checkUpdate(); });
 });
+// Итог установки. Предупреждения о списках роутера (строки «⚠ …») идут в конце журнала:
+// открыть журнал на них и показать это в строке состояния; иначе надпись как прежде.
+function deployDone(logs) {
+  const warns = logs.filter(l => l.startsWith("⚠ "));
+  $("out").value = logs.join("\n");
+  if (warns.length) {
+    $("out").scrollTop = $("out").scrollHeight;
+    status("Установлено, но есть предупреждения (" + warns.length + ") - см. конец журнала", "warn");
+    return;
+  }
+  status("Установлено — проверьте Discord/YouTube", "ok");
+}
 async function doDeploy() {
   if (!windowValid()) { status(windowError, "warn"); return; }
   const w = windowOpt();
@@ -421,8 +433,7 @@ async function doDeploy() {
   busy(true); $("out").value = ""; status("Деплой…");
   try {
     const logs = await window.go.main.App.DeploySSH(opts(), router(), $("updlists").checked, w);
-    $("out").value = logs.join("\n");
-    status("Установлено — проверьте Discord/YouTube", "ok");
+    deployDone(logs);
     saveSettings();
   } catch (e) { status("Ошибка деплоя: " + e, "err"); log("ОШИБКА: " + e); }
   finally { busy(false); }
@@ -436,8 +447,7 @@ async function doDeployFromFolder() {
   busy(true); $("out").value = ""; status("Деплой из папки…");
   try {
     const logs = await window.go.main.App.DeployFromFolder(router(), dir, $("updlists").checked, w);
-    $("out").value = logs.join("\n");
-    status("Установлено — проверьте Discord/YouTube", "ok");
+    deployDone(logs);
     saveSettings();
   } catch (e) { status("Ошибка деплоя: " + e, "err"); log("ОШИБКА: " + e); }
   finally { busy(false); }
