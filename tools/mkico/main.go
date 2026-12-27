@@ -1,6 +1,12 @@
 // mkico — генератор мульти-размерного ICO (BMP-кадры) из исходной иконки
-// (PNG-в-ICO или чистый PNG). Результат: RT_ICON с ID 1..N — Wails берёт
-// иконку окна из ресурса с ID 3 (winc AppIconID = 3).
+// (PNG-в-ICO или чистый PNG). Результат (winres/icon-multi.ico) вкладывается в
+// exe генератором ресурсов:
+//
+//	go-winres make --in winres/winres.json --arch amd64 --out gui/rsrc
+//
+// В winres.json группа иконки получает ID 3 — по нему Wails берёт иконку окна
+// (winc AppIconID = 3). Старый rsrc давал группе ID 1: проводник логотип на
+// файле показывал, а окно программы оставалось со стандартной иконкой.
 package main
 
 import (
@@ -29,8 +35,8 @@ func main() {
 	}
 
 	var ico bytes.Buffer
-	ico.Write([]byte{0, 0, 1, 0})                    // reserved, type = icon
-	writeU16(&ico, uint16(len(sizes)))               // count
+	ico.Write([]byte{0, 0, 1, 0})      // reserved, type = icon
+	writeU16(&ico, uint16(len(sizes))) // count
 	offset := uint32(6 + 16*len(sizes))
 	var payloads [][]byte
 
