@@ -192,13 +192,15 @@ func runV2(opts Options, res *Result, svc *flowseal.Service) (*Result, error) {
 		return false
 	}
 	var quicMain, tcpMain, udpMain *slot2
+	dormant := 0 // игровые профили без портов (см. gameProfileDormant)
 	for i := range slots {
 		sp := &slots[i]
 		p := sp.p
 		isQuicShape := (hasPort(p.FilterUDP, "443") || (hasPort(p.FilterL7, "quic") && len(p.FilterUDP) == 0)) && hasDomainList(p)
 		switch {
-		case p.GamePorts && opts.GameFilter == "disabled":
+		case gameProfileDormant(p.GamePorts, len(p.FilterTCP), len(p.FilterUDP)):
 			sp.kind = "dropped"
+			dormant++
 		case isIpset(p) && !hasDomainList(p):
 			sp.kind = "ipset-cand"
 		case isQuicShape:
@@ -217,6 +219,9 @@ func runV2(opts Options, res *Result, svc *flowseal.Service) (*Result, error) {
 		default:
 			sp.kind = "custom"
 		}
+	}
+	if dormant > 0 && opts.GameFilter != "disabled" {
+		res.Infos = append(res.Infos, gameFilterOtherNote(opts.GameFilter))
 	}
 	// понижение не-последних главных — как в v1: профиль уходит в CUSTOM с инлайн-доменами
 	for i := range slots {

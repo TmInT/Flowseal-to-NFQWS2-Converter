@@ -51,7 +51,7 @@ type Result struct {
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v2.1.4"
+var toolVersion = "F2N v2.1.5"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }
@@ -169,6 +169,24 @@ func gamePortsOf(opts Options) (gameTCP, gameUDP string) {
 	return gameTCP, gameUDP
 }
 
+// gameProfileDormant - игровой профиль, у которого после подстановки %GameFilterTCP/UDP%
+// не осталось портов: в Flowseal его переменная стоит в «12», и он никогда не срабатывает.
+// В конфиг без фильтра портов он попадать не должен: nfqws2 поняла бы это как «все порты»,
+// и профиль накрыл бы весь трафик к адресам из ipset-списка (так при Game Filter=tcp
+// обрывался TLS Discord).
+func gameProfileDormant(gamePorts bool, nTCP, nUDP int) bool {
+	return gamePorts && nTCP == 0 && nUDP == 0
+}
+
+// gameFilterOtherNote - заметка о не перенесённом игровом профиле второго протокола.
+func gameFilterOtherNote(gf string) string {
+	other := "TCP"
+	if gf == "tcp" {
+		other = "UDP"
+	}
+	return "Game Filter (" + gf + "): игровой профиль " + other + " в конфиг не перенесён - в Flowseal он остаётся на порту 12 и не срабатывает"
+}
+
 // runV1 — конвертация стратегий Flowseal 1.x (winws.exe, синтаксис zapret1).
 func runV1(opts Options, res *Result) (*Result, error) {
 	rl := defaultRouterLists()
@@ -209,13 +227,15 @@ func runV1(opts Options, res *Result) (*Result, error) {
 	hasL7 := func(list []string, proto string) bool {
 		return hasPort(list, proto)
 	}
+	dormant := 0 // игровые профили без портов (см. gameProfileDormant)
 	for i := range slots {
 		sp := &slots[i]
 		p := sp.p
 		isQuicShape := (hasPort(p.FilterUDP, "443") || (hasL7(p.FilterL7, "quic") && len(p.FilterUDP) == 0)) && hasDomainList(p)
 		switch {
-		case p.GamePorts && opts.GameFilter == "disabled":
+		case gameProfileDormant(p.GamePorts, len(p.FilterTCP), len(p.FilterUDP)):
 			sp.kind = "dropped"
+			dormant++
 		case isIpset(p) && !hasDomainList(p):
 			sp.kind = "ipset-cand"
 		case isQuicShape:
@@ -234,6 +254,9 @@ func runV1(opts Options, res *Result) (*Result, error) {
 		default:
 			sp.kind = "custom"
 		}
+	}
+	if dormant > 0 && opts.GameFilter != "disabled" {
+		res.Infos = append(res.Infos, gameFilterOtherNote(opts.GameFilter))
 	}
 
 	// ---- pass 2: demote non-last mains ----
