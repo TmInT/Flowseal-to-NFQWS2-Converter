@@ -39,6 +39,10 @@ const usage = `f2n — конвертер профилей Flowseal (zapret-disc
                  если провайдер и так не замедляет YouTube)
   -ytws-exact    wssize-профиль с параметрами Flowseal дословно (wsize=1:scale=1) вместо scale=6. Требует
                  выключенного ускорителя роутера (Keenetic: no ppe) и полного перехвата ACK, иначе googlevideo ~45 КБ/с
+  -ip-id режим   ip_id вместо ip_id=zero из стратегии (Zapret 1.x и 2.0, включая профиль YouTube WS):
+                 rnd | seq:ip_id_conn | seq | none | zero. По умолчанию rnd; zero - «как в стратегии».
+                 zero рассчитан на Windows; на роутере пакеты с ним уходят с номером 0, поэтому
+                 Flowseal советует rnd или seq:ip_id_conn
   -strict        считать любое предупреждение ошибкой
   -dry-run       только показать конфиг, ничего не писать
 
@@ -60,6 +64,7 @@ func main() {
 	var pos []string
 	out, iface, policy, gf := "converted", "eth3", "nfqws", "disabled"
 	sourceVer, ytws := "", ""
+	ipID := convert.DefaultIpID
 	strict, dryRun, sshDeploy, checkOnly, ytwsExact := false, false, false, false, false
 	sshMode := ""
 	sshHost, sshUser, sshPass := "192.168.1.1", "root", ""
@@ -73,7 +78,7 @@ func main() {
 	}
 	valFlags := map[string]*string{
 		"-o": &out, "-iface": &iface, "-policy": &policy, "-gf": &gf,
-		"-zapret": &sourceVer, "-ytws": &ytws,
+		"-zapret": &sourceVer, "-ytws": &ytws, "-ip-id": &ipID,
 		"-ssh-host": &sshHost, "-ssh-user": &sshUser, "-ssh-pass": &sshPass,
 		"-ssh-mode": &sshMode, "-ssh-port": &sshPortFlag, "-ssh-window": &sshWindowFlag,
 	}
@@ -130,6 +135,13 @@ func main() {
 		os.Exit(2)
 	}
 	ytws = strings.ToLower(ytws)
+	// ip_id вместо zero из стратегии: проверяется здесь, а не в конвертере, чтобы
+	// ошибка значения звучала как у остальных флагов
+	ipID = strings.ToLower(strings.TrimSpace(ipID))
+	if err := convert.CheckIpID(ipID); err != nil {
+		fmt.Fprintf(os.Stderr, "f2n: -ip-id: %v\n", err)
+		os.Exit(2)
+	}
 	// -ssh-port раньше был описан в usage, но не разбирался (значение попадало в позиционные
 	// аргументы и ломало запуск) — теперь это обычный флаг со значением
 	if sshPortFlag != "" {
@@ -283,6 +295,7 @@ func main() {
 		SourceVer:      sourceVer,
 		YoutubeWS:      ytws,
 		YoutubeWSExact: ytwsExact,
+		IpID:           ipID,
 		Strict:         strict,
 		DryRun:         dryRun,
 	}

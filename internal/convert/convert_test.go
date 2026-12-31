@@ -63,7 +63,7 @@ func TestSplitPositionIsNative(t *testing.T) {
 	conf := runPreset(t, "general (ALT11)", "all").Conf
 	for _, want := range []string{
 		"--lua-desync=multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello_www_sferum_ru",
-		"--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_clienthello_www_google_com:ip_id=zero",
+		"--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_clienthello_www_google_com:ip_id=rnd",
 	} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("ALT11: нет %q", want)
@@ -287,7 +287,7 @@ func TestMapProfileEdgeCases(t *testing.T) {
 
 	// fake без своих фейков и без fake-tls-mod: встроенный ClientHello с модами по умолчанию
 	p := &flowseal.Profile{FilterTCP: []string{"443"}, Desync: []string{"fake"}}
-	m := mapProfile(p, b)
+	m := mapProfile(p, b, "")
 	if got := join(m.args); !strings.Contains(got, "--lua-desync=fake:blob=f2n_tls_") || !strings.Contains(got, ":tls_mod=rnd,dupsid") {
 		t.Errorf("моды стандартного TLS-фейка по умолчанию:\n%s", got)
 	}
@@ -297,7 +297,7 @@ func TestMapProfileEdgeCases(t *testing.T) {
 
 	// старые имена режимов winws: split = fakedsplit, disorder = fakeddisorder
 	p = &flowseal.Profile{FilterTCP: []string{"443"}, Desync: []string{"fake", "split", "disorder"}, SplitPos: "1", Fooling: []string{"badseq"}}
-	m = mapProfile(p, b)
+	m = mapProfile(p, b, "")
 	for _, want := range []string{"--lua-desync=fakedsplit:pos=1:tcp_seq=-10000:tcp_ack=-66000:tcp_ts_up", "--lua-desync=fakeddisorder:pos=1:tcp_seq=-10000"} {
 		if !strings.Contains(join(m.args), want) {
 			t.Errorf("нет %q в:\n%s", want, join(m.args))
@@ -306,19 +306,19 @@ func TestMapProfileEdgeCases(t *testing.T) {
 
 	// fakedsplit-mod=altorder=N убирает часть фейков
 	p = &flowseal.Profile{FilterTCP: []string{"443"}, Desync: []string{"fakedsplit"}, FakedsplitMod: "altorder=3"}
-	if got := join(mapProfile(p, b).args); !strings.Contains(got, "fakedsplit:nofake1:nofake2:nofake4:tcp_ts_up") {
+	if got := join(mapProfile(p, b, "").args); !strings.Contains(got, "fakedsplit:nofake1:nofake2:nofake4:tcp_ts_up") {
 		t.Errorf("altorder=3: %s", got)
 	}
 
 	// start и cutoff в одном диапазоне
 	p = &flowseal.Profile{FilterTCP: []string{"443"}, Desync: []string{"multisplit"}, DesyncStart: "n2", Cutoff: "n4"}
-	if got := mapProfile(p, b).args[0]; got != "--out-range=n2-<n4" {
+	if got := mapProfile(p, b, "").args[0]; got != "--out-range=n2-<n4" {
 		t.Errorf("start+cutoff = %q", got)
 	}
 
 	// неподдерживаемый режим — предупреждение, а не молчание
 	p = &flowseal.Profile{FilterTCP: []string{"443"}, Desync: []string{"synack"}}
-	if m := mapProfile(p, b); len(m.warns) != 1 || !strings.Contains(m.warns[0], "synack") {
+	if m := mapProfile(p, b, ""); len(m.warns) != 1 || !strings.Contains(m.warns[0], "synack") {
 		t.Errorf("неизвестный режим должен предупреждать: %v", m.warns)
 	}
 }

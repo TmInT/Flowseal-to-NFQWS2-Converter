@@ -26,6 +26,10 @@ type Options struct {
 	YoutubeWSExact bool
 	Strict         bool
 	DryRun         bool
+	// IpID — ip_id вместо ip_id=zero из стратегии: rnd | seq:ip_id_conn | seq | none;
+	// zero — «как в стратегии». Пусто — умолчание DefaultIpID. Для обеих линий Zapret,
+	// включая профиль YouTube WS.
+	IpID string
 }
 
 // Result of a conversion.
@@ -47,7 +51,7 @@ type Result struct {
 // toolVersion — версия инструмента для заголовка конфига и REPORT.md.
 // В релизной сборке GitHub Actions подменяет её по git-тегу:
 // -ldflags "-X 'f2n/internal/convert.toolVersion=F2N v1.1.x'".
-var toolVersion = "F2N v2.1.3"
+var toolVersion = "F2N v2.1.4"
 
 // Version возвращает версию инструмента (для отображения в GUI).
 func Version() string { return toolVersion }
@@ -60,6 +64,9 @@ type slotProf struct {
 
 // Run performs the whole conversion.
 func Run(opts Options) (*Result, error) {
+	if err := CheckIpID(opts.IpID); err != nil {
+		return nil, err
+	}
 	res := &Result{}
 	ver, err := flowseal.DetectVersion(opts.BatFile)
 	if err != nil {
@@ -253,12 +260,14 @@ func runV1(opts Options, res *Result) (*Result, error) {
 	var inits []string
 	seenInit := map[string]bool{}
 	altorder := false
+	ipidN := 0 // инстансы, в которых ip_id=zero заменён выбранным режимом
 	for i := range slots {
 		sp := &slots[i]
 		if sp.kind == "dropped" {
 			continue
 		}
-		m := mapProfile(sp.p, blobs)
+		m := mapProfile(sp.p, blobs, opts.ipid())
+		ipidN += m.ipidN
 		for _, x := range m.warns {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("профиль %d: %s", sp.p.Index, x))
 		}
@@ -307,6 +316,7 @@ func runV1(opts Options, res *Result) (*Result, error) {
 			sp.kind = "custom"
 		}
 	}
+	noteIpID(res, opts.ipid(), ipidN)
 
 	if tcpMain == nil {
 		res.Infos = append(res.Infos, "в пресете нет общего TCP-профиля со списком доменов — NFQWS_ARGS пуст, TCP обрабатывают профили CUSTOM")
@@ -585,6 +595,7 @@ func buildReport(opts Options, res *Result) string {
 	if res.Flowseal != "" {
 		fmt.Fprintf(&b, " · Flowseal: %s", res.Flowseal)
 	}
+	fmt.Fprintf(&b, " · ip_id: %s", IpIDLabel(opts.IpID))
 	b.WriteString("\n\n")
 	if res.SourceVer == 2 {
 		ytws := opts.YoutubeWS

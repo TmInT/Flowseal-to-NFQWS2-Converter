@@ -139,6 +139,7 @@ type mapped struct {
 	core  []string // instance signatures "payload|fn:args" (ipset folding compares them)
 	inits []string // --lua-init lines the instances depend on
 	alt   bool     // uses the embedded altorder function
+	ipidN int      // инстансы, в которых --ip-id=zero заменён выбранным режимом
 	warns []string
 	infos []string
 }
@@ -163,12 +164,16 @@ type warnFunc func(format string, a ...interface{})
 //     на последующие инстансы — поэтому он идёт первым.
 //   - фейки: winws отправляет все фейки протокола по очереди, каждый repeats раз;
 //     если своего фейка нет — встроенный.
-func mapProfile(p *flowseal.Profile, b *blobStore) mapped {
+//   - --ip-id=zero заменяется режимом ipID, если он выбран (см. ipid.go).
+//
+// ipID — режим ip_id вместо zero ("" — не заменять).
+func mapProfile(p *flowseal.Profile, b *blobStore, ipID string) mapped {
 	m := mapped{}
 	warnf := func(format string, a ...interface{}) { m.warns = append(m.warns, fmt.Sprintf(format, a...)) }
+	infof := func(format string, a ...interface{}) { m.infos = append(m.infos, fmt.Sprintf(format, a...)) }
 
 	fooling := foolingArgs(p, warnf)
-	ipid := ipIDArgs(p, warnf)
+	ipid, ipidNew := ipIDArgs(p, ipID, warnf, infof)
 	var repeats []string
 	if p.Repeats != "" {
 		repeats = []string{"repeats=" + p.Repeats}
@@ -184,6 +189,9 @@ func mapProfile(p *flowseal.Profile, b *blobStore) mapped {
 	}
 
 	emit := func(payload, fn string, arg ...string) {
+		if ipidNew {
+			m.ipidN++
+		}
 		sig := luaJoin(fn, arg...)
 		m.args = append(m.args, "--payload="+payload, "--lua-desync="+sig)
 		m.core = append(m.core, payload+"|"+sig)
@@ -499,16 +507,28 @@ func foolingArgs(p *flowseal.Profile, warnf warnFunc) []string {
 	return out
 }
 
-func ipIDArgs(p *flowseal.Profile, warnf warnFunc) []string {
+// ipIDArgs: --ip-id winws → аргумент ip_id функций nfqws2. ipID — режим, которым
+// по выбору пользователя заменяется zero ("" — не заменять). Второй результат -
+// режим подставлен вместо значения стратегии.
+func ipIDArgs(p *flowseal.Profile, ipID string, warnf, infof warnFunc) ([]string, bool) {
 	switch p.IpID {
 	case "", "seq": // режим nfqws2 по умолчанию
-		return nil
-	case "zero", "rnd":
-		return []string{"ip_id=" + p.IpID}
+		return nil, false
+	case "zero":
+		if ipID != "" {
+			return []string{"ip_id=" + ipID}, true
+		}
+	case "rnd":
 	default:
+		if ipID != "" {
+			// значения, которого в nfqws2 нет (seqgroup), заменяет выбранный режим
+			infof("ip-id=%s не поддерживается nfqws2 - заменён на ip_id=%s", p.IpID, ipID)
+			return []string{"ip_id=" + ipID}, true
+		}
 		warnf("ip-id=%s не поддерживается — используется seq", p.IpID)
-		return nil
+		return nil, false
 	}
+	return []string{"ip_id=" + p.IpID}, false
 }
 
 // rangeArg: --dpi-desync-start / --dpi-desync-cutoff → --out-range.

@@ -235,7 +235,9 @@ func runV2(opts Options, res *Result, svc *flowseal.Service) (*Result, error) {
 		}
 	}
 
-	// ---- маппинг выживших профилей: резолв блобов и guard отсутствующих lua ----
+	// ---- маппинг выживших профилей: резолв блобов, guard отсутствующих lua,
+	// замена ip_id=zero выбранным режимом ----
+	ipidN := 0
 	mapChain := func(sp *slot2) {
 		var out []string
 		for _, tok := range sp.p.Chain {
@@ -256,6 +258,14 @@ func runV2(opts Options, res *Result, svc *flowseal.Service) (*Result, error) {
 							sp.p.Index, sp.p.Name, bn, fn))
 					continue
 				}
+				// заменяются и инстансы профиля YouTube WS: он приходит из service.bat,
+				// руками в батнике стратегии его не поправить
+				if ipid := opts.ipid(); ipid != "" {
+					if nv, ok := rewriteIpID(val, ipid); ok {
+						tok = "--lua-desync=" + nv
+						ipidN++
+					}
+				}
 			}
 			out = append(out, tok)
 		}
@@ -267,6 +277,7 @@ func runV2(opts Options, res *Result, svc *flowseal.Service) (*Result, error) {
 			mapChain(&slots[i])
 		}
 	}
+	noteIpID(res, opts.ipid(), ipidN)
 
 	// ---- свёртывание ipset-кандидатов, совпадающих с главным профилем ----
 	ipsetFold := false

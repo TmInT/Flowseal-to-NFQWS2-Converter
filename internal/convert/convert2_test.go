@@ -199,7 +199,7 @@ func TestV2YTWSDefaultIsFlowseal(t *testing.T) {
 		t.Errorf("выход по умолчанию отличается от явного ws-disorder")
 	}
 	custom := section(res.Conf, "NFQWS_ARGS_CUSTOM")
-	for _, sub := range []string{"--hostlist-domains=googlevideo.com", "--lua-desync=wssize:wsize=1:scale=6", "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"} {
+	for _, sub := range []string{"--hostlist-domains=googlevideo.com", "--lua-desync=wssize:wsize=1:scale=6", "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=rnd"} {
 		if !strings.Contains(custom, sub) {
 			t.Errorf("по умолчанию в CUSTOM нет %q", sub)
 		}
@@ -272,8 +272,8 @@ func TestV2YTWSWindowScale(t *testing.T) {
 // Режимы ws-fake/ws-disorder2 переключают действие в профиле GooglevideoWS.
 func TestV2YTWSModes(t *testing.T) {
 	cases := map[string]string{
-		"ws-fake":      "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5",
-		"ws-disorder2": "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero",
+		"ws-fake":      "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=rnd:repeats=5",
+		"ws-disorder2": "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=rnd",
 	}
 	for mode, inst := range cases {
 		res, err := Run(Options{

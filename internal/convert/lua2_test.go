@@ -73,7 +73,7 @@ func TestLuaV2EveryInstanceResolves(t *testing.T) {
 func TestLuaV2WssizeProfileMultidisorder(t *testing.T) {
 	v := newLuaVM(t)
 	lines := v.loadConf(runPreset2WS(t, "general (ALT11)", "disabled", "ws-disorder", false).Conf)
-	line := mustLine(t, lines, "multidisorder:pos=1,midsld-1:ip_id=zero")
+	line := mustLine(t, lines, "multidisorder:pos=1,midsld-1:ip_id=rnd")
 	if verdict := v.run(line, "tls_client_hello"); verdict != 2 || len(v.sends) != 3 {
 		t.Fatalf("verdict=%d sends=%d, want DROP и 3 сегмента", verdict, len(v.sends))
 	}

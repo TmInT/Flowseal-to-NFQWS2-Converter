@@ -144,7 +144,7 @@ func TestV2FlowsealFixerFolder(t *testing.T) {
 			t.Errorf("exact=%v: в CUSTOM нет %q (или есть %q): %q", c.exact, c.want, c.unwant, custom)
 		}
 		for _, sub := range []string{"--hostlist-domains=googlevideo.com", "--payload=all", "--lua-desync=wssize_first_retry",
-			"--payload=tls_client_hello", "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"} {
+			"--payload=tls_client_hello", "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=rnd"} {
 			if !strings.Contains(custom, sub) {
 				t.Errorf("exact=%v: в CUSTOM нет %q", c.exact, sub)
 			}
@@ -239,7 +239,7 @@ func TestV2FixerFolderModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sub := range []string{"--lua-desync=wssize_fixer:wsize=1:scale=6", "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5", "--blob=gz:0x00000000"} {
+	for _, sub := range []string{"--lua-desync=wssize_fixer:wsize=1:scale=6", "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=rnd:repeats=5", "--blob=gz:0x00000000"} {
 		if !strings.Contains(res.Conf, sub) {
 			t.Errorf("ws-fake: в конфиге нет %q", sub)
 		}

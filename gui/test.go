@@ -24,6 +24,7 @@ type TestRequest struct {
 	GF         string   `json:"gf"`
 	YTWS       string   `json:"ytws"`      // YouTube WS (Zapret 2.0); для 1.x игнорируется
 	YTWSExact  bool     `json:"ytwsexact"` // wssize-профиль дословно как у Flowseal (wsize=1:scale=1)
+	IpID       string   `json:"ipid"`      // ip_id вместо ip_id=zero (пусто - умолчание rnd, zero - как в стратегии)
 	Strategies []string `json:"strategies"`
 	Baseline   bool     `json:"baseline"`
 	DPI        bool     `json:"dpi"`
@@ -88,6 +89,7 @@ func (a *App) TestStrategies(r Router, req TestRequest) (*strattest.Report, erro
 			SourceVer:      "", // в папке может быть только одна версия — определяется по батнику
 			YoutubeWS:      strings.ToLower(req.YTWS),
 			YoutubeWSExact: req.YTWSExact && strings.ToLower(req.YTWS) != "disabled",
+			IpID:           strings.ToLower(strings.TrimSpace(req.IpID)),
 		},
 		Strategies: req.Strategies,
 		Baseline:   req.Baseline,

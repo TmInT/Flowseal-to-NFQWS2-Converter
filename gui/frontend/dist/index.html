@@ -122,6 +122,16 @@ input[type=password]::-ms-reveal, input[type=password]::-ms-clear { display: non
           <div class="check" title="Строгий режим: любое предупреждение конвертации считается ошибкой — работа останавливается, ничего не заменяется безопасными эквивалентами"><input type="checkbox" id="strict"><span>Строгий режим</span></div>
         </div>
         <div class="row">
+          <label title="Номер IP-пакета (ip_id) для пакетов, которые генерирует стратегия на роутере. В стратегиях Flowseal стоит ip_id=zero: он рассчитан на Windows, где номер вместо нуля подставляет система. На Keenetic ноль остаётся нулём, поэтому здесь выбирается, что подставить вместо zero. Остальные параметры стратегии не меняются">ip_id</label>
+          <select id="ipid" onchange="saveSettings()" title="Что подставить вместо ip_id=zero из стратегии. zero рассчитан на Windows: там номер пакета вместо нуля вписывает система. На Keenetic пакеты с zero уходят с номером 0, поэтому по умолчанию стоит rnd. Если видео на YouTube не грузится, попробуйте seq:ip_id_conn. Действует для Zapret 1.x и 2.0, в конвертации, установке и «Тесте стратегий»">
+            <option value="rnd">rnd - случайный</option>
+            <option value="seq:ip_id_conn">seq:ip_id_conn - по порядку в пределах соединения</option>
+            <option value="seq">seq - по порядку</option>
+            <option value="none">none - не менять</option>
+            <option value="zero">как в стратегии (zero)</option>
+          </select>
+        </div>
+        <div class="row">
           <button class="primary" id="previewBtn" onclick="doPreview()">Конвертировать</button>
           <button id="exportBtn" onclick="doExport()" title="Сохранить nfqws2.conf, REPORT и списки в папку рядом с программой — установку можно сделать позже">Сохранить локально…</button>
         </div>
@@ -271,7 +281,8 @@ function badges(res) {
 function opts() {
   return { dir: $("dir").value.trim(), bat: $("bat").value, iface: $("iface").value.trim(),
            policy: $("policy").value.trim(), gf: $("gf").value,
-           zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked, strict: $("strict").checked };
+           zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked, strict: $("strict").checked,
+           ipid: $("ipid").value };
 }
 function router() {
   return { host: $("host").value.trim(), port: parseInt($("port").value) || 222,
@@ -282,7 +293,8 @@ function saveSettings() {
               policy: $("policy").value, host: $("host").value, port: $("port").value,
               user: $("user").value, updlists: $("updlists").checked,
               zapret: $("zapret").value, ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked,
-              pktwindow: $("pktwindow").value, pktwindowcustom: $("pktwindowcustom").value };
+              pktwindow: $("pktwindow").value, pktwindowcustom: $("pktwindowcustom").value,
+              ipid: $("ipid").value };
   window.go.main.App.SaveSettings(JSON.stringify(s));
 }
 async function loadSettings() {
@@ -302,6 +314,8 @@ async function loadSettings() {
   // окно перехвата: неизвестное сохранённое значение (например, от другой сборки) — «не менять»
   $("pktwindow").value = ["", "120", "200", "300", "400", "custom"].includes(settings.pktwindow) ? settings.pktwindow : "";
   $("pktwindowcustom").value = typeof settings.pktwindowcustom === "string" ? settings.pktwindowcustom : "";
+  // ip_id: неизвестное или пустое сохранённое значение (например, от другой сборки) - умолчание rnd
+  $("ipid").value = ["rnd", "seq:ip_id_conn", "seq", "none", "zero"].includes(settings.ipid) ? settings.ipid : "rnd";
   updateWindowUI();
   updateVersionUI();
 }
@@ -521,7 +535,7 @@ async function doTest() {
   try {
     testReport = await window.go.main.App.TestStrategies(router(), {
       dir, iface: $("iface").value.trim(), policy: $("policy").value.trim(), gf: $("gf").value,
-      ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked,
+      ytws: $("ytws").value, ytwsexact: $("ytwsexact").checked, ipid: $("ipid").value,
       strategies: strat, baseline: $("baseline").checked, dpi: $("dpicheck").checked,
       quic: $("quic").checked, rounds });
     renderTestResults();

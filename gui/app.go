@@ -45,6 +45,9 @@ type ConvertOpts struct {
 	// требует выключенного ускорителя и полного перехвата ACK. Действует при YTWS != disabled.
 	YTWSExact bool `json:"ytwsexact"`
 	Strict    bool `json:"strict"`
+	// IpID — ip_id вместо ip_id=zero из стратегии: rnd | seq:ip_id_conn | seq | none;
+	// zero — «как в стратегии». Пусто — умолчание rnd (convert.DefaultIpID).
+	IpID string `json:"ipid"`
 }
 
 func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
@@ -72,6 +75,7 @@ func (a *App) toOpts(o ConvertOpts, outDir string) convert.Options {
 		SourceVer:      o.Zapret,
 		YoutubeWS:      strings.ToLower(o.YTWS),
 		YoutubeWSExact: o.YTWSExact && strings.ToLower(o.YTWS) != "disabled",
+		IpID:           strings.ToLower(strings.TrimSpace(o.IpID)),
 		Strict:         o.Strict,
 	}
 }
