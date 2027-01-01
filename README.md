@@ -17,15 +17,18 @@
    своё значение) — необязательно, см. «Окно перехвата» ниже
 6. Нажмите на кнопку "Установить на роутер"
 
-<img width="1006" height="650" alt="F2N-1" src="https://github.com/user-attachments/assets/52590c25-0b52-46cc-a3c4-717c68e54084" />
+<img width="1306" height="773" alt="Sample 1" src="https://github.com/user-attachments/assets/83d6da7b-5389-4a53-8c2b-c64e0f978853" />
 
 После нажатия на кнопку "Установить на роутер" будет контрольный вопрос
 
-<img width="1006" height="773" alt="F2N_Guide_2" src="https://github.com/user-attachments/assets/dc3b4a6a-ea31-4379-bce2-6c1ad78da1e2" />
+<img width="1306" height="773" alt="Sample 2" src="https://github.com/user-attachments/assets/21e046e0-e4f5-4199-bd1f-9cbee03cf749" />
 
 По завершению процесса будет выведен результат
 
-<img width="1006" height="773" alt="F2N_Guide_3" src="https://github.com/user-attachments/assets/4bd65142-0bcc-4949-8bdd-44f50ad077dc" />
+<img width="1306" height="773" alt="Sample 3" src="https://github.com/user-attachments/assets/4812a4ec-249b-43aa-b0a4-f0f12739c39b" />
+
+
+
 
 ## Философия
 
